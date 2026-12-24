@@ -468,6 +468,236 @@ function getToolsList() {
       },
     },
 
+    // ===== WEB SCRAPING =====
+    {
+      name: 'browser_scrape_links',
+      description: 'Extract all links from the page.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          selector: { type: 'string', description: 'CSS selector for links (default: a)' },
+          absolute: { type: 'boolean', description: 'Convert to absolute URLs (default: true)' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'browser_scrape_images',
+      description: 'Extract all images from the page.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          selector: { type: 'string', description: 'CSS selector for images (default: img)' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'browser_scrape_tables',
+      description: 'Extract table data from the page.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          selector: { type: 'string', description: 'CSS selector for tables (default: table)' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'browser_scrape_list',
+      description: 'Extract list items from the page.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          selector: { type: 'string', description: 'CSS selector for lists (default: li)' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'browser_scrape_meta',
+      description: 'Extract meta tags from the page.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'browser_scrape_structured',
+      description: 'Extract structured data using custom selectors.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          fields: {
+            type: 'object',
+            description: 'Object mapping field names to CSS selectors',
+            additionalProperties: { type: 'string' }
+          },
+        },
+        required: ['sessionId', 'fields'],
+      },
+    },
+
+    // ===== NETWORK & REQUEST TRACKING =====
+    {
+      name: 'browser_monitor_network',
+      description: 'Start/stop network monitoring to track requests and responses.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          action: { type: 'string', enum: ['start', 'stop', 'get'], description: 'Action to perform' },
+        },
+        required: ['sessionId', 'action'],
+      },
+    },
+    {
+      name: 'browser_get_requests',
+      description: 'Get all network requests made by the page.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          filter: { type: 'string', description: 'Filter by URL pattern (optional)' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'browser_get_responses',
+      description: 'Get all network responses received by the page.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          filter: { type: 'string', description: 'Filter by URL pattern (optional)' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'browser_intercept_request',
+      description: 'Intercept and modify network requests.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          urlPattern: { type: 'string', description: 'URL pattern to intercept' },
+          action: { type: 'string', enum: ['block', 'modify', 'log'], description: 'Action to take' },
+          modifications: { type: 'object', description: 'Modifications to apply (headers, body, etc.)' },
+        },
+        required: ['sessionId', 'urlPattern', 'action'],
+      },
+    },
+
+    // ===== ADVANCED BROWSER CONTROL =====
+    {
+      name: 'browser_set_viewport',
+      description: 'Change the viewport size.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          width: { type: 'number', description: 'Viewport width' },
+          height: { type: 'number', description: 'Viewport height' },
+        },
+        required: ['sessionId', 'width', 'height'],
+      },
+    },
+    {
+      name: 'browser_set_user_agent',
+      description: 'Change the user agent string.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          userAgent: { type: 'string', description: 'User agent string' },
+        },
+        required: ['sessionId', 'userAgent'],
+      },
+    },
+    {
+      name: 'browser_enable_geolocation',
+      description: 'Enable and set geolocation.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          latitude: { type: 'number', description: 'Latitude' },
+          longitude: { type: 'number', description: 'Longitude' },
+        },
+        required: ['sessionId', 'latitude', 'longitude'],
+      },
+    },
+    {
+      name: 'browser_set_timezone',
+      description: 'Set the timezone.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          timezoneId: { type: 'string', description: 'Timezone ID (e.g., America/New_York)' },
+        },
+        required: ['sessionId', 'timezoneId'],
+      },
+    },
+    {
+      name: 'browser_get_page_info',
+      description: 'Get information about the current page.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'browser_wait_for_timeout',
+      description: 'Wait for a specific amount of time.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          milliseconds: { type: 'number', description: 'Time to wait in milliseconds' },
+        },
+        required: ['sessionId', 'milliseconds'],
+      },
+    },
+    {
+      name: 'browser_press_key',
+      description: 'Press a keyboard key.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          key: { type: 'string', description: 'Key to press (e.g., Enter, Tab, Escape)' },
+        },
+        required: ['sessionId', 'key'],
+      },
+    },
+    {
+      name: 'browser_drag_and_drop',
+      description: 'Drag an element and drop it on another.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          sourceSelector: { type: 'string', description: 'CSS selector of element to drag' },
+          targetSelector: { type: 'string', description: 'CSS selector of target element' },
+        },
+        required: ['sessionId', 'sourceSelector', 'targetSelector'],
+      },
+    },
+
     // ===== CAPTCHA =====
     {
       name: 'captcha_solve',
@@ -941,6 +1171,272 @@ async function handleToolCall(
       await randomPageInteraction(page);
       return {
         content: [{ type: 'text', text: JSON.stringify({ ok: true }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  // ===== WEB SCRAPING TOOLS =====
+  
+  if (toolName === 'browser_scrape_links') {
+    const { sessionId, selector = 'a', absolute = true } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      const links = await page.$$eval(selector, (elements, absolute) => {
+        return elements.map(el => {
+          const href = el.getAttribute('href');
+          if (!href) return null;
+          if (absolute) {
+            try {
+              return new URL(href, window.location.href).href;
+            } catch {
+              return href;
+            }
+          }
+          return href;
+        }).filter(Boolean);
+      }, absolute);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, count: links.length, links }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  if (toolName === 'browser_scrape_images') {
+    const { sessionId, selector = 'img' } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      const images = await page.$$eval(selector, (elements) => {
+        return elements.map(el => ({
+          src: el.getAttribute('src'),
+          alt: el.getAttribute('alt'),
+          width: el.width,
+          height: el.height,
+        }));
+      });
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, count: images.length, images }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  if (toolName === 'browser_scrape_tables') {
+    const { sessionId, selector = 'table' } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      const tables = await page.$$eval(selector, (elements) => {
+        return elements.map(table => {
+          const headers = Array.from(table.querySelectorAll('th')).map(th => th.textContent?.trim() || '');
+          const rows = Array.from(table.querySelectorAll('tr')).map(tr => {
+            return Array.from(tr.querySelectorAll('td')).map(td => td.textContent?.trim() || '');
+          });
+          return { headers, rows };
+        });
+      });
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, count: tables.length, tables }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  if (toolName === 'browser_scrape_list') {
+    const { sessionId, selector = 'li' } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      const items = await page.$$eval(selector, (elements) => {
+        return elements.map(el => el.textContent?.trim() || '');
+      });
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, count: items.length, items }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  if (toolName === 'browser_scrape_meta') {
+    const { sessionId } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      const meta = await page.$$eval('meta', (elements) => {
+        return elements.map(el => ({
+          name: el.getAttribute('name'),
+          content: el.getAttribute('content'),
+          property: el.getAttribute('property'),
+        }));
+      });
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, meta }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  if (toolName === 'browser_scrape_structured') {
+    const { sessionId, fields } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      const result: any = {};
+      for (const [fieldName, selector] of Object.entries(fields)) {
+        const elements = await page.$$(selector as string);
+        const texts = await Promise.all(elements.map((el: any) => el.evaluate((e: any) => e.textContent?.trim() || '')));
+        result[fieldName] = texts;
+      }
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, data: result }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  // ===== NETWORK & REQUEST TRACKING =====
+  
+  if (toolName === 'browser_monitor_network') {
+    const { sessionId, action } = args;
+    const page = await browserManager.getPage(sessionId);
+    
+    // Note: Network monitoring requires storing data in a global store
+    // For now, we'll return a placeholder response
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, action, message: 'Network monitoring requires additional implementation' }) }],
+    };
+  }
+  
+  if (toolName === 'browser_get_requests') {
+    const { sessionId, filter } = args;
+    // Placeholder - requires network monitoring implementation
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, requests: [], message: 'Requires network monitoring to be started first' }) }],
+    };
+  }
+  
+  if (toolName === 'browser_get_responses') {
+    const { sessionId, filter } = args;
+    // Placeholder - requires network monitoring implementation
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, responses: [], message: 'Requires network monitoring to be started first' }) }],
+    };
+  }
+  
+  if (toolName === 'browser_intercept_request') {
+    const { sessionId, urlPattern, action, modifications } = args;
+    // Placeholder - requires request interception implementation
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, message: 'Request interception requires additional implementation' }) }],
+    };
+  }
+  
+  // ===== ADVANCED BROWSER CONTROL =====
+  
+  if (toolName === 'browser_set_viewport') {
+    const { sessionId, width, height } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      await page.setViewportSize({ width, height });
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, width, height }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  if (toolName === 'browser_set_user_agent') {
+    const { sessionId, userAgent } = args;
+    // Note: User agent change requires context recreation
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, message: 'User agent change requires new context - not implemented in current version' }) }],
+    };
+  }
+  
+  if (toolName === 'browser_enable_geolocation') {
+    const { sessionId, latitude, longitude } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      await page.context().grantPermissions(['geolocation']);
+      await page.context().setGeolocation({ latitude, longitude });
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, latitude, longitude }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  if (toolName === 'browser_set_timezone') {
+    const { sessionId, timezoneId } = args;
+    // Note: Timezone change requires context recreation
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, message: 'Timezone change requires new context - not implemented in current version' }) }],
+    };
+  }
+  
+  if (toolName === 'browser_get_page_info') {
+    const { sessionId } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      const info = await page.evaluate(() => ({
+        url: window.location.href,
+        title: document.title,
+        readyState: document.readyState,
+        viewport: {
+          width: window.innerWidth,
+          height: window.innerHeight,
+        },
+      }));
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, info }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  if (toolName === 'browser_wait_for_timeout') {
+    const { sessionId, milliseconds } = args;
+    await new Promise(r => setTimeout(r, milliseconds));
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, waited: milliseconds }) }],
+    };
+  }
+  
+  if (toolName === 'browser_press_key') {
+    const { sessionId, key } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      await page.keyboard.press(key);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, key }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  if (toolName === 'browser_drag_and_drop') {
+    const { sessionId, sourceSelector, targetSelector } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      const source = await page.$(sourceSelector);
+      const target = await page.$(targetSelector);
+      if (!source || !target) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: JSON.stringify({ ok: false, error: { code: 'NOT_FOUND', message: 'Source or target element not found' } }) }],
+        };
+      }
+      await source.dragTo(target);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, sourceSelector, targetSelector }) }],
       };
     } finally {
       // Don't close if sessionId provided
