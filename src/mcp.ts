@@ -8,7 +8,7 @@
 import express, { type Request, type Response } from 'express';
 import cors from 'cors';
 import { Config, publicConfig } from './config.js';
-import { BrowserManager } from './browser.js';
+import { BrowserManager, navigateWithCloudflareHandling } from './browser.js';
 import { validateHttpUrl, RateLimiter } from './security.js';
 import { solveRecaptchaV3 } from './solvers/recaptcha-v3.js';
 import { solveRecaptchaV2 } from './solvers/recaptcha-v2.js';
@@ -162,23 +162,25 @@ function getToolsList() {
   return [
     {
       name: 'browser_navigate',
-      description: 'Navigate to a URL and return page content.',
+      description: 'Navigate to a URL and return page content. Supports Cloudflare challenge handling and session persistence.',
       inputSchema: {
         type: 'object',
         properties: {
           url: { type: 'string', description: 'URL to navigate to' },
+          sessionId: { type: 'string', description: 'Optional session ID for persistence (keeps cookies/context alive between requests)' },
         },
         required: ['url'],
       },
     },
     {
       name: 'browser_screenshot',
-      description: 'Take a screenshot of the current page.',
+      description: 'Take a screenshot of the current page. Supports Cloudflare challenge handling and session persistence.',
       inputSchema: {
         type: 'object',
         properties: {
           url: { type: 'string', description: 'URL to navigate to' },
           fullPage: { type: 'boolean', description: 'Capture full page' },
+          sessionId: { type: 'string', description: 'Optional session ID for persistence (keeps cookies/context alive between requests)' },
         },
         required: ['url'],
       },
@@ -208,7 +210,7 @@ async function handleToolCall(
   browserManager: BrowserManager
 ): Promise<any> {
   if (toolName === 'browser_navigate') {
-    const { url } = args;
+    const { url, sessionId } = args;
     const check = validateHttpUrl(url, cfg);
     if (!check.ok) {
       return {
@@ -217,21 +219,27 @@ async function handleToolCall(
       };
     }
 
-    const page = await browserManager.createPage();
+    const page = await browserManager.getPage(sessionId);
     try {
       const timeoutMs = cfg.browserTimeout * 1000;
-      await page.goto(url, { waitUntil: 'networkidle', timeout: timeoutMs });
+      
+      // Navigate with Cloudflare challenge handling
+      await navigateWithCloudflareHandling(page, url, timeoutMs);
+      
       const content = await page.evaluate(() => document.body.innerText);
       return {
-        content: [{ type: 'text', text: JSON.stringify({ ok: true, url, content: content.slice(0, 5000) }) }],
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, url, sessionId, content: content.slice(0, 5000) }) }],
       };
     } finally {
-      await page.context().close();
+      // Don't close context if sessionId is provided (for session persistence)
+      if (!sessionId) {
+        await page.context().close();
+      }
     }
   }
 
   if (toolName === 'browser_screenshot') {
-    const { url, fullPage = false } = args;
+    const { url, fullPage = false, sessionId } = args;
     const check = validateHttpUrl(url, cfg);
     if (!check.ok) {
       return {
@@ -240,20 +248,26 @@ async function handleToolCall(
       };
     }
 
-    const page = await browserManager.createPage();
+    const page = await browserManager.getPage(sessionId);
     try {
       const timeoutMs = cfg.browserTimeout * 1000;
-      await page.goto(url, { waitUntil: 'networkidle', timeout: timeoutMs });
+      
+      // Navigate with Cloudflare challenge handling
+      await navigateWithCloudflareHandling(page, url, timeoutMs);
+      
       const buffer = await page.screenshot({ fullPage, type: 'png' });
       const b64 = buffer.toString('base64');
       return {
         content: [
-          { type: 'text', text: JSON.stringify({ ok: true, url, sizeBytes: buffer.length }) },
+          { type: 'text', text: JSON.stringify({ ok: true, url, sessionId, sizeBytes: buffer.length }) },
           { type: 'image', data: b64, mimeType: 'image/png' },
         ],
       };
     } finally {
-      await page.context().close();
+      // Don't close context if sessionId is provided (for session persistence)
+      if (!sessionId) {
+        await page.context().close();
+      }
     }
   }
 
