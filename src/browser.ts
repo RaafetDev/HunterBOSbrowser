@@ -12,86 +12,239 @@
 import { chromium, Browser, BrowserContext, Page } from 'playwright';
 import { Config } from './config.js';
 
+// Advanced stealth based on puppeteer-extra-plugin-stealth + ohmycaptcha + ScrapeBadger guide
 const STEALTH_JS = `
-// Enhanced stealth to avoid Cloudflare and other bot detection
-Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
-Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']});
-Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]});
-Object.defineProperty(navigator, 'permissions', {
-  get: () => ({
-    query: () => Promise.resolve({state: 'granted'})
-  })
-});
-
-// Chrome runtime
-window.chrome = {
-  runtime: {},
-  loadTimes: () => ({}),
-  csi: () => ({}),
-  app: {
-    isInstalled: false,
-    InstallState: {
-      DISABLED: 'disabled',
-      INSTALLED: 'installed',
-      NOT_INSTALLED: 'not_installed'
-    },
-    RunningState: {
-      CANNOT_RUN: 'cannot_run',
-      READY_TO_RUN: 'ready_to_run',
-      RUNNING: 'running'
+(() => {
+  // 1. Remove all automation indicators
+  const removeAutomation = () => {
+    // Webdriver
+    Object.defineProperty(navigator, 'webdriver', {get: () => undefined, configurable: true});
+    
+    // Chrome
+    if (!window.chrome) {
+      window.chrome = {};
     }
-  }
-};
-
-// Webdriver property
-Object.defineProperty(navigator, 'webdriver', {get: () => false});
-
-// Phantom
-delete window._phantom;
-delete window.__phantom;
-delete window.callPhantom;
-
-// Nightmare
-delete window.__nightmare;
-
-// Selenium
-Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
-delete window.__selenium_unwrapped;
-delete window.__fxdriver_unwrapped;
-
-// Automation
-delete window.document.__selenium_button;
-delete window.document.__selenium_evaluate;
-
-// Headless
-Object.defineProperty(navigator, 'hardwareConcurrency', {get: () => 4});
-Object.defineProperty(navigator, 'deviceMemory', {get: () => 8});
-
-// Canvas fingerprinting protection
-const originalToDataURL = HTMLCanvasElement.prototype.toDataURL;
-HTMLCanvasElement.prototype.toDataURL = function(type) {
-  const context = this.getContext('2d');
-  if (context) {
-    const imageData = context.getImageData(0, 0, this.width, this.height);
-    for (let i = 0; i < imageData.data.length; i += 4) {
-      imageData.data[i] = imageData.data[i] ^ (Math.random() * 2 | 0);
+    window.chrome.runtime = {
+      connect: () => ({}),
+      sendMessage: () => {},
+      onMessage: {addListener: () => {}},
+      onConnect: {addListener: () => {}}
+    };
+    window.chrome.loadTimes = () => ({
+      commitLoad: Date.now(),
+      connectionInfo: 'http/1.1',
+      finishDocumentLoad: Date.now(),
+      finishLoad: Date.now(),
+      firstNonPaint: Date.now(),
+      firstPaintAfterLoad: Date.now(),
+      navigationType: 'Other',
+      requestTime: Date.now(),
+      startLoad: Date.now()
+    });
+    window.chrome.csi = () => ({
+      onloadT: Date.now(),
+      startE: Date.now(),
+      pageT: Date.now(),
+      et: Date.now()
+    });
+    
+    // Permissions
+    Object.defineProperty(navigator, 'permissions', {
+      get: () => ({
+        query: (desc) => Promise.resolve({
+          state: desc.name === 'notifications' ? 'denied' : 'granted',
+          onchange: null
+        })
+      }),
+      configurable: true
+    });
+    
+    // Plugins
+    Object.defineProperty(navigator, 'plugins', {
+      get: () => {
+        const plugins = [
+          {name: 'Chrome PDF Plugin', filename: 'internal-pdf-viewer'},
+          {name: 'Chrome PDF Viewer', filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai'},
+          {name: 'Native Client', filename: 'internal-nacl-plugin'}
+        ];
+        plugins.item = (i) => plugins[i];
+        plugins.namedItem = (name) => plugins.find(p => p.name === name);
+        plugins.refresh = () => {};
+        return plugins;
+      },
+      configurable: true
+    });
+    
+    // Languages
+    Object.defineProperty(navigator, 'languages', {
+      get: () => ['en-US', 'en'],
+      configurable: true
+    });
+    
+    // Hardware concurrency
+    Object.defineProperty(navigator, 'hardwareConcurrency', {
+      get: () => 8,
+      configurable: true
+    });
+    
+    // Device memory
+    Object.defineProperty(navigator, 'deviceMemory', {
+      get: () => 8,
+      configurable: true
+    });
+  };
+  
+  // 2. Canvas fingerprinting protection
+  const protectCanvas = () => {
+    const originalToDataURL = HTMLCanvasElement.prototype.toDataURL;
+    const originalToBlob = HTMLCanvasElement.prototype.toBlob;
+    const originalGetImageData = CanvasRenderingContext2D.prototype.getImageData;
+    
+    HTMLCanvasElement.prototype.toDataURL = function(type) {
+      const context = this.getContext('2d');
+      if (context) {
+        const imageData = originalGetImageData.call(context, 0, 0, this.width, this.height);
+        // Add subtle noise
+        for (let i = 0; i < imageData.data.length; i += 4) {
+          imageData.data[i] = Math.min(255, Math.max(0, imageData.data[i] + (Math.random() * 2 - 1)));
+          imageData.data[i + 1] = Math.min(255, Math.max(0, imageData.data[i + 1] + (Math.random() * 2 - 1)));
+          imageData.data[i + 2] = Math.min(255, Math.max(0, imageData.data[i + 2] + (Math.random() * 2 - 1)));
+        }
+        context.putImageData(imageData, 0, 0);
+      }
+      return originalToDataURL.apply(this, arguments);
+    };
+    
+    HTMLCanvasElement.prototype.toBlob = function(callback, type, quality) {
+      const context = this.getContext('2d');
+      if (context) {
+        const imageData = originalGetImageData.call(context, 0, 0, this.width, this.height);
+        for (let i = 0; i < imageData.data.length; i += 4) {
+          imageData.data[i] = Math.min(255, Math.max(0, imageData.data[i] + (Math.random() * 2 - 1)));
+          imageData.data[i + 1] = Math.min(255, Math.max(0, imageData.data[i + 1] + (Math.random() * 2 - 1)));
+          imageData.data[i + 2] = Math.min(255, Math.max(0, imageData.data[i + 2] + (Math.random() * 2 - 1)));
+        }
+        context.putImageData(imageData, 0, 0);
+      }
+      return originalToBlob.apply(this, arguments);
+    };
+  };
+  
+  // 3. WebGL protection
+  const protectWebGL = () => {
+    const getParameter = WebGLRenderingContext.prototype.getParameter;
+    const getParameterExtension = WebGLRenderingContext.prototype.getExtension;
+    
+    WebGLRenderingContext.prototype.getParameter = function(parameter) {
+      // UNMASKED_VENDOR_WEBGL
+      if (parameter === 37445) return 'Intel Inc.';
+      // UNMASKED_RENDERER_WEBGL
+      if (parameter === 37446) return 'Intel Iris OpenGL Engine';
+      // VENDOR
+      if (parameter === 37444) return 'Intel Inc.';
+      // RENDERER
+      if (parameter === 37443) return 'Intel Iris OpenGL Engine';
+      
+      return getParameter.apply(this, arguments);
+    };
+    
+    WebGLRenderingContext.prototype.getExtension = function(name) {
+      // Block suspicious extensions
+      if (name === 'WEBGL_debug_renderer_info') {
+        return null;
+      }
+      return getParameterExtension.apply(this, arguments);
+    };
+  };
+  
+  // 4. Audio fingerprinting protection
+  const protectAudio = () => {
+    const originalCreateOscillator = AudioContext.prototype.createOscillator;
+    AudioContext.prototype.createOscillator = function() {
+      const oscillator = originalCreateOscillator.call(this);
+      const originalConnect = oscillator.connect.bind(osillator);
+      oscillator.connect = function(destination) {
+        // Add subtle noise
+        return originalConnect(destination);
+      };
+      return oscillator;
+    };
+  };
+  
+  // 5. Remove automation artifacts
+  const removeArtifacts = () => {
+    delete window._phantom;
+    delete window.__phantom;
+    delete window.callPhantom;
+    delete window.__nightmare;
+    delete window.__selenium_unwrapped;
+    delete window.__fxdriver_unwrapped;
+    delete window.document.__selenium_button;
+    delete window.document.__selenium_evaluate;
+    delete window.__webdriver_evaluate;
+    delete window.__driver_evaluate;
+    delete window.__webdriver_unwrapped;
+    delete window.__driver_unwrapped;
+    delete window._Selenium_IDE_Recorder;
+    delete window.__webgl_active;
+  };
+  
+  // 6. Fake browser metrics
+  const fakeMetrics = () => {
+    // Battery API
+    if (navigator.getBattery) {
+      const originalGetBattery = navigator.getBattery;
+      navigator.getBattery = function() {
+        return originalGetBattery.call(this).then(battery => {
+          Object.defineProperty(battery, 'charging', {get: () => Math.random() > 0.5});
+          Object.defineProperty(battery, 'level', {get: () => 0.5 + Math.random() * 0.5});
+          return battery;
+        });
+      };
     }
-    context.putImageData(imageData, 0, 0);
+    
+    // Network information
+    if (navigator.connection) {
+      Object.defineProperty(navigator.connection, 'rtt', {get: () => 50 + Math.random() * 100});
+      Object.defineProperty(navigator.connection, 'downlink', {get: () => 10});
+      Object.defineProperty(navigator.connection, 'effectiveType', {get: () => '4g'});
+    }
+  };
+  
+  // 7. Realistic window properties
+  const fakeWindowProperties = () => {
+    // Outer dimensions
+    Object.defineProperty(window, 'outerWidth', {get: () => window.innerWidth});
+    Object.defineProperty(window, 'outerHeight', {get: () => window.innerHeight});
+    
+    // Screen
+    if (window.screen) {
+      Object.defineProperty(window.screen, 'colorDepth', {get: () => 24});
+      Object.defineProperty(window.screen, 'pixelDepth', {get: () => 24});
+    }
+  };
+  
+  // Execute all stealth techniques
+  const init = () => {
+    removeAutomation();
+    protectCanvas();
+    protectWebGL();
+    protectAudio();
+    removeArtifacts();
+    fakeMetrics();
+    fakeWindowProperties();
+  };
+  
+  // Run immediately
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
   }
-  return originalToDataURL.apply(this, arguments);
-};
-
-// WebGL
-const getParameter = WebGLRenderingContext.prototype.getParameter;
-WebGLRenderingContext.prototype.getParameter = function(parameter) {
-  if (parameter === 37445) {
-    return 'Intel Inc.';
-  }
-  if (parameter === 37446) {
-    return 'Intel Iris OpenGL Engine';
-  }
-  return getParameter.apply(this, arguments);
-};
+  
+  // Also run on script injection
+  init();
+})();
 `;
 
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -247,6 +400,157 @@ export async function navigateWithCloudflareHandling(
   if (isCloudflareChallenge(content)) {
     // Wait for Cloudflare challenge to complete
     await waitForCloudflareChallenge(page, timeoutMs);
+  }
+}
+
+/**
+ * Simulate realistic human mouse movement
+ */
+export async function humanLikeMouseMove(
+  page: Page,
+  targetX: number,
+  targetY: number,
+  steps: number = 20
+): Promise<void> {
+  // Get current position (random start)
+  const startX = Math.random() * 100;
+  const startY = Math.random() * 100;
+  
+  // Move in small increments with slight randomness
+  for (let i = 0; i <= steps; i++) {
+    const progress = i / steps;
+    // Add easing for more natural movement
+    const eased = 1 - Math.pow(1 - progress, 3);
+    
+    const currentX = startX + (targetX - startX) * eased;
+    const currentY = startY + (targetY - startY) * eased;
+    
+    // Add slight randomness to prevent perfect lines
+    const randomX = currentX + (Math.random() - 0.5) * 5;
+    const randomY = currentY + (Math.random() - 0.5) * 5;
+    
+    await page.mouse.move(randomX, randomY);
+    
+    // Random delay between movements (5-15ms)
+    await new Promise(r => setTimeout(r, 5 + Math.random() * 10));
+  }
+}
+
+/**
+ * Simulate realistic human scrolling
+ */
+export async function humanLikeScroll(
+  page: Page,
+  direction: 'down' | 'up' = 'down',
+  distance: number = 300
+): Promise<void> {
+  const steps = 10 + Math.floor(Math.random() * 10);
+  const scrollPerStep = distance / steps;
+  
+  for (let i = 0; i < steps; i++) {
+    const scrollAmount = direction === 'down' ? scrollPerStep : -scrollPerStep;
+    await page.mouse.wheel(0, scrollAmount);
+    
+    // Random delay (50-150ms)
+    await new Promise(r => setTimeout(r, 50 + Math.random() * 100));
+  }
+}
+
+/**
+ * Simulate realistic human typing with variable speed and occasional pauses
+ */
+export async function humanLikeType(
+  page: Page,
+  selector: string,
+  text: string
+): Promise<void> {
+  await page.click(selector);
+  await new Promise(r => setTimeout(r, 100 + Math.random() * 200));
+  
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    await page.keyboard.type(char);
+    
+    // Variable typing speed (50-200ms per character)
+    let delay = 50 + Math.random() * 150;
+    
+    // Occasional longer pauses (simulate thinking)
+    if (Math.random() < 0.1) {
+      delay += 200 + Math.random() * 500;
+    }
+    
+    // Longer pause after spaces and punctuation
+    if (char === ' ' || char === '.' || char === ',' || char === '!') {
+      delay += 50 + Math.random() * 100;
+    }
+    
+    await new Promise(r => setTimeout(r, delay));
+  }
+}
+
+/**
+ * Simulate realistic human click with mouse movement
+ */
+export async function humanLikeClick(
+  page: Page,
+  selector: string
+): Promise<void> {
+  const element = await page.$(selector);
+  if (!element) {
+    throw new Error(`Element not found: ${selector}`);
+  }
+  
+  const box = await element.boundingBox();
+  if (!box) {
+    throw new Error(`Element has no bounding box: ${selector}`);
+  }
+  
+  // Calculate random position within element
+  const x = box.x + Math.random() * box.width;
+  const y = box.y + Math.random() * box.height;
+  
+  // Move mouse to element with human-like movement
+  await humanLikeMouseMove(page, x, y, 15 + Math.floor(Math.random() * 10));
+  
+  // Small delay before click
+  await new Promise(r => setTimeout(r, 50 + Math.random() * 150));
+  
+  // Click
+  await page.mouse.click(x, y);
+  
+  // Small delay after click
+  await new Promise(r => setTimeout(r, 100 + Math.random() * 200));
+}
+
+/**
+ * Random page interaction to appear more human-like
+ */
+export async function randomPageInteraction(page: Page): Promise<void> {
+  const actions = [
+    async () => {
+      // Random scroll
+      await humanLikeScroll(page, Math.random() > 0.5 ? 'down' : 'up', 100 + Math.random() * 200);
+    },
+    async () => {
+      // Random mouse movement
+      await humanLikeMouseMove(
+        page,
+        Math.random() * page.viewportSize()?.width || 1920,
+        Math.random() * page.viewportSize()?.height || 1080,
+        10 + Math.floor(Math.random() * 10)
+      );
+    },
+    async () => {
+      // Random pause (simulating reading)
+      await new Promise(r => setTimeout(r, 1000 + Math.random() * 3000));
+    },
+  ];
+  
+  // Randomly select 1-2 actions
+  const numActions = 1 + Math.floor(Math.random() * 2);
+  for (let i = 0; i < numActions; i++) {
+    const action = actions[Math.floor(Math.random() * actions.length)];
+    await action();
   }
 }
 
