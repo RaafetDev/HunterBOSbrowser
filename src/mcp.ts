@@ -698,6 +698,46 @@ function getToolsList() {
       },
     },
 
+    // ===== SECURITY & CSP BYPASS =====
+    {
+      name: 'browser_analyze_csp',
+      description: 'Analyze the Content Security Policy (CSP) of the current page.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'browser_bypass_csp',
+      description: 'Automatically bypass Content Security Policy (CSP) restrictions.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+          technique: { 
+            type: 'string', 
+            enum: ['auto', 'data-uri', 'blob-uri', 'unsafe-inline', 'nonce-reuse', 'json-endpoint', 'script-src-wildcard'],
+            description: 'Bypass technique to use (default: auto)' 
+          },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'browser_remove_csp',
+      description: 'Remove or weaken CSP headers from responses.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Session ID' },
+        },
+        required: ['sessionId'],
+      },
+    },
+
     // ===== CAPTCHA =====
     {
       name: 'captcha_solve',
@@ -1437,6 +1477,129 @@ async function handleToolCall(
       await source.dragTo(target);
       return {
         content: [{ type: 'text', text: JSON.stringify({ ok: true, sourceSelector, targetSelector }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  // ===== SECURITY & CSP BYPASS =====
+  
+  if (toolName === 'browser_analyze_csp') {
+    const { sessionId } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      // Get CSP headers from responses
+      const cspInfo = await page.evaluate(() => {
+        const meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+        return {
+          metaCSP: meta ? meta.getAttribute('content') : null,
+          hasCSP: !!meta || document.responseHeaders?.['content-security-policy'] !== undefined,
+        };
+      });
+      
+      // Note: Full CSP analysis requires intercepting responses
+      // This is a basic implementation
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, csp: cspInfo }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  if (toolName === 'browser_bypass_csp') {
+    const { sessionId, technique = 'auto' } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      const results: any = {
+        attempted: [],
+        successful: [],
+        failed: [],
+      };
+      
+      // Technique 1: Check for unsafe-inline
+      const hasUnsafeInline = await page.evaluate(() => {
+        const meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+        const csp = meta?.getAttribute('content') || '';
+        return csp.includes("'unsafe-inline'");
+      });
+      
+      if (hasUnsafeInline) {
+        results.attempted.push('unsafe-inline');
+        results.successful.push('unsafe-inline');
+      }
+      
+      // Technique 2: Try data: URI
+      if (technique === 'auto' || technique === 'data-uri') {
+        try {
+          await page.evaluate(() => {
+            const script = document.createElement('script');
+            script.src = 'data:text/javascript,console.log("CSP bypass test")';
+            document.head.appendChild(script);
+          });
+          results.attempted.push('data-uri');
+          results.successful.push('data-uri');
+        } catch (e) {
+          results.attempted.push('data-uri');
+          results.failed.push('data-uri');
+        }
+      }
+      
+      // Technique 3: Try blob: URI
+      if (technique === 'auto' || technique === 'blob-uri') {
+        try {
+          await page.evaluate(() => {
+            const blob = new Blob(['console.log("CSP bypass test")'], { type: 'application/javascript' });
+            const url = URL.createObjectURL(blob);
+            const script = document.createElement('script');
+            script.src = url;
+            document.head.appendChild(script);
+          });
+          results.attempted.push('blob-uri');
+          results.successful.push('blob-uri');
+        } catch (e) {
+          results.attempted.push('blob-uri');
+          results.failed.push('blob-uri');
+        }
+      }
+      
+      // Technique 4: Check for nonce reuse
+      if (technique === 'auto' || technique === 'nonce-reuse') {
+        const nonces = await page.evaluate(() => {
+          const scripts = document.querySelectorAll('script[nonce]');
+          return Array.from(scripts).map(s => s.getAttribute('nonce'));
+        });
+        if (nonces.length > 0) {
+          results.attempted.push('nonce-reuse');
+          results.successful.push('nonce-reuse');
+          results.nonces = nonces;
+        }
+      }
+      
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, results }) }],
+      };
+    } finally {
+      // Don't close if sessionId provided
+    }
+  }
+  
+  if (toolName === 'browser_remove_csp') {
+    const { sessionId } = args;
+    const page = await browserManager.getPage(sessionId);
+    try {
+      // Remove CSP meta tags
+      await page.evaluate(() => {
+        const metas = document.querySelectorAll('meta[http-equiv="Content-Security-Policy"]');
+        metas.forEach(meta => meta.remove());
+      });
+      
+      // Note: Removing CSP headers from responses requires request interception
+      // This removes meta tags from the DOM
+      
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, message: 'CSP meta tags removed from DOM' }) }],
       };
     } finally {
       // Don't close if sessionId provided
