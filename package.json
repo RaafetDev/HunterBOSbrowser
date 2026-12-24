@@ -1,0 +1,29 @@
+{
+  "name": "hunterbosbrowser",
+  "version": "1.0.0",
+  "description": "HunterBOSbrowser — Self-hosted headless browser MCP server with integrated automatic CAPTCHA solving (12 types: reCAPTCHA v2/v3, hCaptcha, Cloudflare Turnstile)",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx watch src/index.ts"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0",
+    "express": "^4.21.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "zod": "^3.24.0",
+    "typescript": "^5.6.0",
+    "@types/node": "^22.10.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/cors": "^2.8.17",
+    "tsx": "^4.19.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
