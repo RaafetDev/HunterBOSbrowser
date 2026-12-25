@@ -18,9 +18,35 @@ function isIpv4PrivateOrLoopback(host: string): boolean {
 
 function isIpv6PrivateOrLoopback(host: string): boolean {
   const h = host.toLowerCase();
-  if (h === '::1' || h.startsWith('::ffff:127.') || h.startsWith('::ffff:0:0')) return true;
-  if (h.startsWith('fe80:')) return true;
-  if (h.startsWith('fc') || h.startsWith('fd')) return true;
+  if (h === '::' || h === '::1') return true;
+  // IPv4-mapped IPv6 addresses (::ffff:127.0.0.1 or ::ffff:7f00:1).
+  if (h.startsWith('::ffff:')) {
+    const mapped = h.slice(7);
+    const dotted = mapped.match(/^(\d+\.\d+\.\d+\.\d+)$/);
+    if (dotted) return isIpv4PrivateOrLoopback(dotted[1]) || isBlockedIpv4Literal(dotted[1]);
+    const hex = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (hex) {
+      const hi = parseInt(hex[1], 16);
+      const lo = parseInt(hex[2], 16);
+      const octets = [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff].join('.');
+      return isIpv4PrivateOrLoopback(octets) || isBlockedIpv4Literal(octets);
+    }
+    return true;
+  }
+  if (h.startsWith('fe80:')) return true; // link-local
+  if (h.startsWith('fc') || h.startsWith('fd')) return true; // unique local
+  return false;
+}
+
+function isBlockedIpv4Literal(host: string): boolean {
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  if (a === 10 || a === 127 || a === 0) return true;
+  if (a === 169 && b === 254) return true; // link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // carrier-grade NAT
   return false;
 }
 
@@ -28,7 +54,7 @@ export function isBlockedHost(host: string, cfg: Config): { blocked: boolean; re
   const h = host.toLowerCase();
   if (cfg.allowPrivateNetworks) return { blocked: false };
 
-  if (isIpv4PrivateOrLoopback(h) || isIpv6PrivateOrLoopback(h)) {
+  if (isIpv4PrivateOrLoopback(h) || isBlockedIpv4Literal(h) || isIpv6PrivateOrLoopback(h)) {
     return { blocked: true, reason: 'private_or_loopback_network' };
   }
 
@@ -77,14 +103,21 @@ export class RateLimiter {
   constructor(private limitPerMinute: number, private windowMs: number = 60_000) {}
 
   allow(key: string): { allowed: boolean; retryAfterSec: number } {
+    if (this.limitPerMinute <= 0) return { allowed: true, retryAfterSec: 0 };
+
     const now = Date.now();
     let entry = this.windows.get(key);
     if (!entry || now >= entry.resetAt) {
+      // Opportunistically drop expired windows so the map stays bounded.
+      if (this.windows.size > 10_000) {
+        for (const [k, v] of this.windows) {
+          if (now >= v.resetAt) this.windows.delete(k);
+        }
+      }
       entry = { count: 1, resetAt: now + this.windowMs };
       this.windows.set(key, entry);
       return { allowed: true, retryAfterSec: 0 };
     }
-    if (this.limitPerMinute <= 0) return { allowed: true, retryAfterSec: 0 };
     if (entry.count >= this.limitPerMinute) {
       const retryAfterSec = Math.ceil((entry.resetAt - now) / 1000);
       return { allowed: false, retryAfterSec: Math.max(1, retryAfterSec) };

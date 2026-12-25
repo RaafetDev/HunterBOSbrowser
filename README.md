@@ -74,7 +74,56 @@ npm start
 | `CAPTCHA_TIMEOUT` | مهلة حل CAPTCHA (ثوانٍ) | `30` |
 | `ALLOW_PRIVATE_NETWORKS` | السماح بالشبكات الخاصة | `false` |
 | `ROBOTS_POLICY` | سياسة robots.txt (off/warn/enforce) | `warn` |
-| `RATE_LIMIT_PER_MINUTE` | تحديد معدل الطلبات | `120` |
+| `MAX_CONCURRENT_TASKS` | الحد الأقصى لمهام حل CAPTCHA المتزامنة | `2` |
+| `SESSION_TTL_SEC` | مدة بقاء جلسة المتصفح الخاملة (ثانية) | `900` |
+| `MAX_SESSIONS` | الحد الأقصى لعدد الجلسات المحفوظة | `32` |
+| `TASK_TTL_SEC` | مدة صلاحية المهام غير المتزامنة (ثانية) | `600` |
+| `MAX_MCP_BODY_BYTES` | الحد الأقصى لحجم طلب MCP (بايت) | `4000000` |
+| `RATE_LIMIT_PER_MINUTE` | تحديد معدل الطلبات في الدقيقة | `120` |
+| `PREWARM_BROWSER` | تشغيل المتصفح مسبقاً عند الإقلاع | `true` |
+| `LOG_LEVEL` | مستوى السجلات | `info` |
+
+## Docker (ملف Dockerfile واحد)
+
+المشروع يتحول الآن إلى **Dockerfile واحد متعدد المراحل** (بناء + تشغيل) مع:
+- `npm ci` من ملف `package-lock.json` لبناء قابل للتكرار
+- تثبيت Chromium ومكتبات النظام تلقائياً عبر Playwright
+- تشغيل بصلاحيات مستخدم غير جذر (`node`)
+- فحص صحة مدمج (`HEALTHCHECK`) وإيقاف نظيف عبر `tini`
+
+```bash
+# بناء الصورة
+docker build -t hunterbosbrowser .
+
+# تشغيل الخدمة
+docker run -d --name hunterbosbrowser -p 10000:10000 \
+  -e MCP_API_KEY=your-secret-key-here \
+  -e RATE_LIMIT_PER_MINUTE=120 \
+  hunterbosbrowser
+
+# فحص الصحة
+curl http://localhost:10000/health
+```
+
+## النشر على InstaBox
+
+يمكن تشغيل الخدمة على آلة InstaBox (Linux VM) ثم نشر المنفذ للحصول على رابط HTTPS عام:
+
+```bash
+export INSTABOX_API_KEY=ibk_...
+git clone https://github.com/RaafetDev/HunterBOSbrowser.git
+cd HunterBOSbrowser
+docker build -t hunterbosbrowser .
+docker run -d --restart unless-stopped -p 10000:10000 \
+  -e MCP_API_KEY="$MCP_API_KEY" hunterbosbrowser
+# نشر المنفذ (يعيد رابط https://10000-<machine-id>.<domain>)
+instabox port publish <machine> 10000
+```
+
+بعد النشر:
+- **MCP endpoint:** `https://<port-url>/mcp`
+- **Health check:** `https://<port-url>/health`
+- أرسل `Authorization: Bearer <MCP_API_KEY>` مع كل طلب MCP.
 
 ## النشر على Render
 
@@ -253,7 +302,7 @@ MIT License - راجع ملف [LICENSE](LICENSE) للتفاصيل
 
 1. عمل Fork للمستودع
 2. إنشاء فرع للميزة الجديدة
-3.提交 التغييرات
+3. Commit التغييرات
 4. فتح Pull Request
 
 ## الدعم

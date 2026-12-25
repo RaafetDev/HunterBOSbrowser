@@ -1,0 +1,25 @@
+# Dependencies and build output
+node_modules
+dist
+coverage
+test-results
+playwright-report
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Version control and editor files
+.git
+.gitignore
+.vscode
+.idea
+*.swp
+
+# Logs and local scratch files
+*.log
+npm-debug.log*
+mcp-captcha.md
+README.md
+render.yaml

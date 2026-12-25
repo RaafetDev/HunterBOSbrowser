@@ -21,10 +21,34 @@ const csvEnv = (v: string | undefined): string[] => {
   return v.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 };
 
+export const APP_NAME = 'HunterBOSbrowser';
+export const APP_VERSION = '1.1.0';
+
+export const SUPPORTED_CAPTCHA_TYPES = [
+  'RecaptchaV3TaskProxyless',
+  'RecaptchaV3TaskProxylessM1',
+  'RecaptchaV3TaskProxylessM1S7',
+  'RecaptchaV3TaskProxylessM1S9',
+  'RecaptchaV3EnterpriseTask',
+  'RecaptchaV3EnterpriseTaskM1',
+  'NoCaptchaTaskProxyless',
+  'RecaptchaV2TaskProxyless',
+  'RecaptchaV2EnterpriseTaskProxyless',
+  'HCaptchaTaskProxyless',
+  'TurnstileTaskProxyless',
+  'TurnstileTaskProxylessM1',
+] as const;
+
+const robotsPolicyEnv = (v: string | undefined): 'off' | 'warn' | 'enforce' => {
+  const s = (v ?? '').trim().toLowerCase();
+  return s === 'off' || s === 'enforce' ? s : 'warn';
+};
+
 export interface Config {
   port: number;
   host: string;
   nodeEnv: string;
+  prewarmBrowser: boolean;
   
   // Authentication
   mcpApiKey: string | null;
@@ -46,6 +70,8 @@ export interface Config {
   
   // Limits
   maxConcurrentTasks: number;
+  sessionTtlSec: number;
+  maxSessions: number;
   taskTtlSec: number;
   maxMcpBodyBytes: number;
   rateLimitPerMinute: number;
@@ -59,6 +85,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     port: intEnv(env.PORT, 10000, 1, 65535),
     host: env.HOST ?? '0.0.0.0',
     nodeEnv: env.NODE_ENV ?? 'production',
+    prewarmBrowser: boolEnv(env.PREWARM_BROWSER, true),
     
     // Authentication
     mcpApiKey: env.MCP_API_KEY ?? null,
@@ -76,10 +103,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     // Safety
     allowPrivateNetworks: boolEnv(env.ALLOW_PRIVATE_NETWORKS, false),
     allowedHosts: csvEnv(env.ALLOWED_HOSTS),
-    robotsPolicy: (env.ROBOTS_POLICY ?? 'warn') as 'off' | 'warn' | 'enforce',
-    
+    robotsPolicy: robotsPolicyEnv(env.ROBOTS_POLICY),
+
     // Limits
     maxConcurrentTasks: intEnv(env.MAX_CONCURRENT_TASKS, 2, 1, 5),
+    sessionTtlSec: intEnv(env.SESSION_TTL_SEC, 900, 60, 86400),
+    maxSessions: intEnv(env.MAX_SESSIONS, 32, 1, 256),
     taskTtlSec: intEnv(env.TASK_TTL_SEC, 600, 60, 3600),
     maxMcpBodyBytes: intEnv(env.MAX_MCP_BODY_BYTES, 4_000_000, 100_000, 4_500_000),
     rateLimitPerMinute: intEnv(env.RATE_LIMIT_PER_MINUTE, 120, 0, 100_000),
@@ -91,20 +120,24 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 
 export function publicConfig(cfg: Config) {
   return {
-    app: 'HunterBOSbrowser',
-    version: '1.0.0',
+    app: APP_NAME,
+    version: APP_VERSION,
     serverless: false,
     browserMode: 'local',
     browserProvider: 'playwright',
     challengePolicy: 'auto_solve',
     robotsPolicy: cfg.robotsPolicy,
     authConfigured: !!cfg.mcpApiKey,
+    rateLimitPerMinute: cfg.rateLimitPerMinute,
+    sessionTtlSec: cfg.sessionTtlSec,
+    maxSessions: cfg.maxSessions,
     autoSolve: {
       recaptchaV2: true,
       recaptchaV3: true,
       hcaptcha: true,
       turnstile: true,
     },
+    supportedCaptchaTypes: [...SUPPORTED_CAPTCHA_TYPES],
     warnings: [] as string[],
   };
 }

@@ -265,48 +265,78 @@ function isCloudflareChallenge(html: string): boolean {
   return CLOUDFLARE_PATTERNS.some(pattern => lowerHtml.includes(pattern.toLowerCase()));
 }
 
+interface BrowserSession {
+  context: BrowserContext;
+  page: Page;
+  lastUsed: number;
+}
+
 export class BrowserManager {
   private browser: Browser | null = null;
   private launching: Promise<Browser> | null = null;
-  private contexts: Map<string, BrowserContext> = new Map(); // Session persistence
+  private sessions: Map<string, BrowserSession> = new Map();
+  private sweeper: NodeJS.Timeout | null = null;
 
-  constructor(private cfg: Config) {}
+  constructor(private cfg: Config) {
+    const sweepEveryMs = Math.min(60_000, Math.max(15_000, Math.floor(cfg.sessionTtlSec * 500)));
+    this.sweeper = setInterval(() => {
+      this.cleanupExpired().catch(() => {});
+    }, sweepEveryMs);
+    this.sweeper.unref?.();
+  }
+
+  isReady(): boolean {
+    return !!this.browser && this.browser.isConnected();
+  }
+
+  get activeSessions(): number {
+    return this.sessions.size;
+  }
 
   async getBrowser(): Promise<Browser> {
-    if (this.browser) return this.browser;
+    if (this.browser && this.browser.isConnected()) return this.browser;
     if (this.launching) return this.launching;
 
+    this.browser = null;
     this.launching = (async () => {
-      const launchOptions: any = {
-        headless: this.cfg.browserHeadless,
-        args: [
-          '--disable-blink-features=AutomationControlled',
-          '--no-sandbox',
-          '--disable-dev-shm-usage',
-          '--disable-gpu',
-          '--disable-setuid-sandbox',
-          '--disable-background-networking',
-          '--disable-background-timer-throttling',
-          '--disable-backgrounding-occluded-windows',
-          '--disable-renderer-backgrounding',
-          '--disable-features=TranslateUI',
-          '--disable-ipc-flooding-protection',
-        ],
-      };
+      try {
+        const launchOptions: any = {
+          headless: this.cfg.browserHeadless,
+          args: [
+            '--disable-blink-features=AutomationControlled',
+            '--no-sandbox',
+            '--disable-dev-shm-usage',
+            '--disable-gpu',
+            '--disable-setuid-sandbox',
+            '--disable-background-networking',
+            '--disable-background-timer-throttling',
+            '--disable-backgrounding-occluded-windows',
+            '--disable-renderer-backgrounding',
+            '--disable-features=TranslateUI',
+            '--disable-ipc-flooding-protection',
+          ],
+        };
 
-      if (this.cfg.browserExecutablePath) {
-        launchOptions.executablePath = this.cfg.browserExecutablePath;
+        if (this.cfg.browserExecutablePath) {
+          launchOptions.executablePath = this.cfg.browserExecutablePath;
+        }
+
+        const browser = await chromium.launch(launchOptions);
+        browser.on('disconnected', () => {
+          if (this.browser === browser) this.browser = null;
+          this.sessions.clear();
+        });
+        this.browser = browser;
+        return browser;
+      } finally {
+        this.launching = null;
       }
-
-      this.browser = await chromium.launch(launchOptions);
-      this.launching = null;
-      return this.browser;
     })();
 
     return this.launching;
   }
 
-  async createContext(sessionId?: string): Promise<BrowserContext> {
+  private async newPage(sessionId?: string): Promise<Page> {
     const browser = await this.getBrowser();
     const context = await browser.newContext({
       userAgent: USER_AGENT,
@@ -316,48 +346,109 @@ export class BrowserManager {
       geolocation: { latitude: 40.7128, longitude: -74.0060 },
       permissions: ['geolocation'],
     });
-
-    // Store context for session persistence
-    if (sessionId) {
-      this.contexts.set(sessionId, context);
-    }
-
-    return context;
-  }
-
-  async getPage(sessionId?: string): Promise<Page> {
-    let context: BrowserContext;
-    
-    if (sessionId && this.contexts.has(sessionId)) {
-      // Reuse existing context for session persistence
-      context = this.contexts.get(sessionId)!;
-    } else {
-      context = await this.createContext(sessionId);
-    }
-
     const page = await context.newPage();
     await page.addInitScript(STEALTH_JS);
+
+    if (sessionId) {
+      this.sessions.set(sessionId, { context, page, lastUsed: Date.now() });
+    }
+
     return page;
   }
 
+  async createContext(sessionId?: string): Promise<BrowserContext> {
+    const page = await this.newPage(sessionId);
+    return page.context();
+  }
+
+  private async evictOldestSession(): Promise<void> {
+    let oldestKey: string | null = null;
+    let oldestAt = Infinity;
+    for (const [key, session] of this.sessions) {
+      if (session.lastUsed < oldestAt) {
+        oldestAt = session.lastUsed;
+        oldestKey = key;
+      }
+    }
+    if (oldestKey) await this.closeContext(oldestKey);
+  }
+
+  private async cleanupExpired(): Promise<void> {
+    const cutoff = Date.now() - this.cfg.sessionTtlSec * 1000;
+    const expired: string[] = [];
+    for (const [key, session] of this.sessions) {
+      if (session.lastUsed < cutoff) expired.push(key);
+    }
+    for (const key of expired) {
+      await this.closeContext(key);
+    }
+  }
+
+  async getPage(sessionId?: string): Promise<Page> {
+    if (!sessionId) {
+      // Stateless call: caller owns the temporary context and closes it.
+      return this.newPage();
+    }
+
+    const existing = this.sessions.get(sessionId);
+    if (existing) {
+      if (!existing.page.isClosed() && existing.context.pages().length > 0) {
+        existing.lastUsed = Date.now();
+        // Refresh insertion order so eviction is LRU.
+        this.sessions.delete(sessionId);
+        this.sessions.set(sessionId, existing);
+        return existing.page;
+      }
+      await this.closeContext(sessionId);
+    }
+
+    await this.cleanupExpired();
+    while (this.sessions.size >= this.cfg.maxSessions) {
+      await this.evictOldestSession();
+    }
+
+    return this.newPage(sessionId);
+  }
+
+  /** One-off page in a fresh context; caller is responsible for closing its context. */
+  async createPage(): Promise<Page> {
+    return this.getPage();
+  }
+
   async closeContext(sessionId: string): Promise<void> {
-    const context = this.contexts.get(sessionId);
-    if (context) {
-      await context.close();
-      this.contexts.delete(sessionId);
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
+    this.sessions.delete(sessionId);
+    try {
+      await session.context.close();
+    } catch {
+      // Context may already be closed after a browser crash.
     }
   }
 
   async close(): Promise<void> {
-    // Close all contexts
-    for (const context of this.contexts.values()) {
-      await context.close();
+    if (this.sweeper) {
+      clearInterval(this.sweeper);
+      this.sweeper = null;
     }
-    this.contexts.clear();
+    const sessions = [...this.sessions.values()];
+    this.sessions.clear();
+    for (const session of sessions) {
+      try {
+        await session.context.close();
+      } catch {
+        // Ignore already-closed contexts.
+      }
+    }
 
     if (this.browser) {
-      await this.browser.close();
+      const browser = this.browser;
       this.browser = null;
+      try {
+        await browser.close();
+      } catch {
+        // Ignore close errors during shutdown.
+      }
     }
   }
 }

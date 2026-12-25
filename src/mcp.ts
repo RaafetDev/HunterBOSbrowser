@@ -3,13 +3,21 @@
  * HunterBOSbrowser — MCP server wiring.
  *
  * Exposes the Streamable HTTP endpoint (POST /mcp) implemented manually
- * with Express. Both modern (2026-07-28) and legacy MCP clients are supported.
+ * with Express. Stateless JSON-RPC 2.0 (single and batch requests) with
+ * modern and legacy MCP client compatibility.
  */
-import express, { type Request, type Response } from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import cors from 'cors';
-import { Config, publicConfig } from './config.js';
-import { 
-  BrowserManager, 
+import { timingSafeEqual } from 'crypto';
+import {
+  APP_NAME,
+  APP_VERSION,
+  SUPPORTED_CAPTCHA_TYPES,
+  Config,
+  publicConfig,
+} from './config.js';
+import {
+  BrowserManager,
   navigateWithCloudflareHandling,
   humanLikeMouseMove,
   humanLikeScroll,
@@ -23,9 +31,44 @@ import { solveRecaptchaV2 } from './solvers/recaptcha-v2.js';
 import { solveHCaptcha } from './solvers/hcaptcha.js';
 import { solveTurnstile } from './solvers/turnstile.js';
 
+const SUPPORTED_PROTOCOL_VERSIONS = [
+  '2026-07-28',
+  '2025-11-25',
+  '2025-06-18',
+  '2025-03-26',
+  '2024-11-05',
+];
+
+function headerValue(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return value[0] ?? '';
+  return value ?? '';
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
+
 export function createExpressApp(cfg: Config, browserManager: BrowserManager) {
   const app = express();
-  app.use(cors());
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  const originAllowed = (origin?: string): boolean => {
+    if (!origin) return true; // non-browser MCP clients
+    if (cfg.allowedOrigins.length === 0) return false;
+    if (cfg.allowedOrigins.includes('*')) return true;
+    return cfg.allowedOrigins.includes(origin.toLowerCase());
+  };
+
+  app.use(cors({
+    origin: (origin, callback) => callback(null, originAllowed(origin)),
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'Mcp-Session-Id', 'MCP-Protocol-Version', 'Accept'],
+    exposedHeaders: ['Mcp-Session-Id', 'Retry-After'],
+  }));
   app.use(express.json({ limit: cfg.maxMcpBodyBytes }));
 
   const rateLimiter = new RateLimiter(cfg.rateLimitPerMinute);
@@ -33,60 +76,83 @@ export function createExpressApp(cfg: Config, browserManager: BrowserManager) {
   // Public endpoints
   app.get('/', (_req: Request, res: Response) => {
     res.json({
-      name: 'HunterBOSbrowser',
-      version: '1.0.0',
+      name: APP_NAME,
+      version: APP_VERSION,
       description: 'Self-hosted headless browser MCP server with integrated automatic CAPTCHA solving (12 types).',
       mcp_endpoint: '/mcp',
       transport: 'streamable-http',
-      tool_count: 15,
+      tool_count: getToolsList().length,
       challenge_policy: 'auto_solve',
       health: '/health',
-      supported_captchas: [
-        'RecaptchaV3TaskProxyless',
-        'RecaptchaV3TaskProxylessM1',
-        'RecaptchaV3TaskProxylessM1S7',
-        'RecaptchaV3TaskProxylessM1S9',
-        'RecaptchaV3EnterpriseTask',
-        'RecaptchaV3EnterpriseTaskM1',
-        'NoCaptchaTaskProxyless',
-        'RecaptchaV2TaskProxyless',
-        'RecaptchaV2EnterpriseTaskProxyless',
-        'HCaptchaTaskProxyless',
-        'TurnstileTaskProxyless',
-        'TurnstileTaskProxylessM1',
-      ],
+      supported_captchas: [...SUPPORTED_CAPTCHA_TYPES],
     });
   });
 
   app.get('/health', (_req: Request, res: Response) => {
-    res.json({ status: 'ok', ...publicConfig(cfg) });
+    res.json({
+      status: 'ok',
+      version: APP_VERSION,
+      uptimeSec: Math.round(process.uptime()),
+      browser: {
+        ready: browserManager.isReady(),
+        activeSessions: browserManager.activeSessions,
+      },
+      ...publicConfig(cfg),
+    });
   });
 
   // JSON-RPC request handler
   async function handleJsonRpc(req: Request, res: Response) {
-    // Auth
-    const auth = req.headers.authorization ?? req.headers['x-api-key'];
-    const supplied = auth && auth.startsWith('Bearer ') ? auth.slice(7) : auth;
-    if (cfg.mcpApiKey && supplied !== cfg.mcpApiKey) {
+    // Origin check (browser clients only; non-browser clients send no Origin).
+    const origin = headerValue(req.headers.origin);
+    if (origin && !originAllowed(origin)) {
+      res.status(403).json({ error: 'forbidden_origin', message: 'Origin not allowed' });
+      return;
+    }
+
+    // Authentication
+    const authHeader = headerValue(req.headers.authorization);
+    const apiKeyHeader = headerValue(req.headers['x-api-key']);
+    const supplied = authHeader.toLowerCase().startsWith('bearer ')
+      ? authHeader.slice(7).trim()
+      : (apiKeyHeader || authHeader).trim();
+
+    if (cfg.mcpApiKey && !safeEqual(supplied, cfg.mcpApiKey)) {
+      res.set('WWW-Authenticate', 'Bearer realm="mcp"');
       res.status(401).json({ error: 'unauthorized', message: 'Provide Authorization: Bearer <MCP_API_KEY>' });
       return;
     }
 
-    // Origin check
-    const origin = req.headers.origin;
-    if (origin && cfg.allowedOrigins.length > 0 && !cfg.allowedOrigins.includes('*') && !cfg.allowedOrigins.includes(origin)) {
-      res.status(403).json({ error: 'forbidden_origin', message: 'Origin not allowed' });
+    // Per-client rate limit
+    const clientKey = req.ip || req.socket.remoteAddress || 'unknown';
+    const rl = rateLimiter.allow(clientKey);
+    if (!rl.allowed) {
+      res.set('Retry-After', String(rl.retryAfterSec));
+      res.status(429).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32000, message: 'Rate limit exceeded', data: { retryAfterSec: rl.retryAfterSec } },
+      });
       return;
     }
 
     const body = req.body;
     const isArray = Array.isArray(body);
+    if ((!isArray && (body === null || typeof body !== 'object')) || (isArray && body.length === 0)) {
+      res.status(400).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32600, message: 'Invalid Request' },
+      });
+      return;
+    }
 
     const requests = isArray ? body : [body];
     const responses = [];
 
     for (const reqObj of requests) {
       const { jsonrpc, id, method, params } = reqObj || {};
+      const isNotification = reqObj && typeof reqObj === 'object' && !('id' in reqObj);
 
       if (jsonrpc !== '2.0' || typeof method !== 'string') {
         responses.push({ jsonrpc: '2.0', id: id ?? null, error: { code: -32600, message: 'Invalid Request' } });
@@ -95,27 +161,45 @@ export function createExpressApp(cfg: Config, browserManager: BrowserManager) {
 
       try {
         if (method === 'initialize') {
-          const protocolVersion = params?.protocolVersion ?? '2025-11-25';
-          responses.push({
-            jsonrpc: '2.0',
-            id,
-            result: {
-              protocolVersion,
-              capabilities: { tools: {} },
-              serverInfo: { name: 'HunterBOSbrowser', version: '1.0.0' },
-            },
-          });
+          const requested = typeof params?.protocolVersion === 'string' ? params.protocolVersion : '';
+          const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.includes(requested)
+            ? requested
+            : SUPPORTED_PROTOCOL_VERSIONS[0];
+          if (!isNotification) {
+            responses.push({
+              jsonrpc: '2.0',
+              id,
+              result: {
+                protocolVersion,
+                capabilities: { tools: { listChanged: false } },
+                serverInfo: { name: APP_NAME, title: APP_NAME, version: APP_VERSION },
+                instructions: 'Headless Chromium browser automation and CAPTCHA solving MCP server. Start with browser_navigate, then reuse its sessionId for follow-up tools.',
+              },
+            });
+          }
+        } else if (method === 'ping') {
+          if (!isNotification) responses.push({ jsonrpc: '2.0', id, result: {} });
         } else if (method === 'tools/list') {
-          const toolList = getToolsList();
-          responses.push({
-            jsonrpc: '2.0',
-            id,
-            result: { tools: toolList },
-          });
+          if (!isNotification) {
+            responses.push({
+              jsonrpc: '2.0',
+              id,
+              result: { tools: getToolsList() },
+            });
+          }
         } else if (method === 'tools/call') {
+          if (isNotification) continue;
           const toolName = params?.name;
           const toolArgs = params?.arguments ?? {};
-          
+          if (typeof toolName !== 'string' || !toolName) {
+            responses.push({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid params: name is required' } });
+            continue;
+          }
+          if (toolArgs === null || typeof toolArgs !== 'object' || Array.isArray(toolArgs)) {
+            responses.push({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid params: arguments must be an object' } });
+            continue;
+          }
+
           try {
             const result = await handleToolCall(toolName, toolArgs, cfg, browserManager);
             responses.push({ jsonrpc: '2.0', id, result });
@@ -129,9 +213,9 @@ export function createExpressApp(cfg: Config, browserManager: BrowserManager) {
               },
             });
           }
-        } else if (method === 'notifications/initialized') {
-          // Notification - no response needed
-        } else {
+        } else if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
+          // Notifications never produce a response.
+        } else if (!isNotification) {
           responses.push({
             jsonrpc: '2.0',
             id,
@@ -139,20 +223,36 @@ export function createExpressApp(cfg: Config, browserManager: BrowserManager) {
           });
         }
       } catch (err: any) {
-        responses.push({
-          jsonrpc: '2.0',
-          id: id ?? null,
-          error: { code: -32603, message: err?.message ?? String(err) },
-        });
+        if (!isNotification) {
+          responses.push({
+            jsonrpc: '2.0',
+            id: id ?? null,
+            error: { code: -32603, message: err?.message ?? String(err) },
+          });
+        }
       }
     }
 
-    const result = isArray ? responses : responses[0];
-    res.json(result);
+    if (responses.length === 0) {
+      res.status(202).end();
+      return;
+    }
+    res.json(isArray ? responses : responses[0]);
   }
 
   // MCP endpoint (Streamable HTTP)
-  app.post('/mcp', handleJsonRpc);
+  app.post('/mcp', (req: Request, res: Response) => {
+    handleJsonRpc(req, res).catch((err) => {
+      console.error('MCP handler error:', err);
+      if (!res.headersSent) {
+        res.status(500).json({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32603, message: 'Internal server error' },
+        });
+      }
+    });
+  });
 
   // Method not allowed for non-POST on /mcp
   app.all('/mcp', (_req: Request, res: Response) => {
@@ -161,6 +261,34 @@ export function createExpressApp(cfg: Config, browserManager: BrowserManager) {
       id: null,
       error: { code: -32601, message: 'Method not allowed. Use POST /mcp.' },
     });
+  });
+
+  // Consistent JSON errors for body-parser / unexpected failures.
+  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    if (err?.type === 'entity.too.large') {
+      res.status(413).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32600, message: 'Request body too large' },
+      });
+      return;
+    }
+    if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+      res.status(400).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32700, message: 'Parse error' },
+      });
+      return;
+    }
+    console.error('Unhandled request error:', err);
+    if (!res.headersSent) {
+      res.status(500).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32603, message: 'Internal server error' },
+      });
+    }
   });
 
   return app;
