@@ -4,7 +4,9 @@
  * `hb` — HunterBOSbrowser CLI for Daytona MCP.
  *
  * Runs inside the private sandbox (via Daytona MCP `sandbox_exec`) and talks
- * only to the loopback control daemon started by `dist/index.js`.
+ * only to the loopback control daemon started by `dist/index.js`. The daemon
+ * is started automatically on first use (Daytona overrides container CMDs),
+ * so every command works even after a sandbox restart.
  *
  * Examples:
  *   hb health
@@ -15,6 +17,10 @@
  *   echo '{"sessionId":"main"}' | hb tool browser_get_html -
  */
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { spawn } from 'child_process';
+import { fileURLToPath } from 'url';
 import {
   APP_NAME,
   APP_VERSION,
@@ -23,14 +29,26 @@ import {
   resolveControlToken,
 } from './config.js';
 
+const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const daemonEntry = fileURLToPath(new URL('./index.js', import.meta.url));
+const daemonLog = process.env.HB_DAEMON_LOG || path.join(os.tmpdir(), 'hunterbos-daemon.log');
+
 const cfg = loadConfig();
+if (
+  !process.env.CONTROL_TOKEN_FILE &&
+  !process.env.HB_CONTROL_TOKEN_FILE &&
+  !process.env.CONTROL_TOKEN &&
+  !process.env.HB_CONTROL_TOKEN
+) {
+  cfg.controlTokenFile = path.join(appRoot, '.hunterbos', 'control-token');
+}
 const baseUrl = (process.env.HB_CONTROL_URL || `http://${cfg.controlHost}:${cfg.controlPort}`).replace(/\/+$/, '');
 
 const HELP = `${APP_NAME} v${APP_VERSION} (${APP_EDITION})
 
-Local CLI inside the private Daytona sandbox. It calls the loopback daemon;
-it does not start or expose an MCP server. Control it from Daytona MCP with
-the sandbox_exec tool, e.g.:
+Local CLI inside the private Daytona sandbox. It calls the loopback daemon
+(auto-started on first use); it does not start or expose an MCP server.
+Control it from Daytona MCP with the sandbox_exec tool, e.g.:
   hb tool browser_navigate '{"url":"https://example.com","sessionId":"main"}'
 
 Usage:
@@ -47,6 +65,7 @@ Environment:
   CONTROL_PORT            Daemon port if not using HB_CONTROL_URL
   CONTROL_TOKEN           Explicit local control token (optional)
   CONTROL_TOKEN_FILE      Token file (default ${cfg.controlTokenFile})
+  HB_DAEMON_LOG           Auto-start daemon log file (default ${daemonLog})
 `;
 
 function printUsage(exitCode = 0): never {
@@ -60,11 +79,78 @@ function authHeaders(): Record<string, string> {
     token = resolveControlToken(cfg, false);
   } catch (err: any) {
     console.error(`Error: ${err?.message ?? err}`);
-    console.error('Start the daemon inside the sandbox if it is not running:');
-    console.error('  nohup node /opt/hunterbosbrowser/dist/index.js >/tmp/hunterbos-daemon.log 2>&1 &');
+    console.error('The control daemon did not create its token file. Check ' + daemonLog);
     process.exit(2);
   }
   return { Authorization: `Bearer ${token}` };
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function daemonHealthy(): Promise<boolean> {
+  try {
+    const res = await fetch(baseUrl + '/health');
+    if (!res.ok) return false;
+    const data: any = await res.json();
+    return data?.status === 'ok';
+  } catch {
+    return false;
+  }
+}
+
+let daemonEnsured = false;
+async function ensureDaemon(): Promise<void> {
+  if (daemonEnsured) return;
+  if (await daemonHealthy()) {
+    daemonEnsured = true;
+    return;
+  }
+
+  let logFd: number | undefined;
+  try {
+    fs.mkdirSync(path.dirname(daemonLog), { recursive: true });
+    logFd = fs.openSync(daemonLog, 'a');
+  } catch {
+    logFd = undefined;
+  }
+
+  try {
+    const child = spawn(process.execPath, [daemonEntry], {
+      cwd: appRoot,
+      env: {
+        ...process.env,
+        CONTROL_TOKEN_FILE: cfg.controlTokenFile,
+        ...(cfg.controlToken ? { CONTROL_TOKEN: cfg.controlToken } : {}),
+      },
+      detached: true,
+      stdio: ['ignore', logFd ?? 'ignore', logFd ?? 'ignore'],
+      windowsHide: true,
+    });
+    child.on('error', () => {});
+    child.unref();
+  } catch (err: any) {
+    console.error(`Error: could not start control daemon: ${err?.message ?? err}`);
+    process.exit(2);
+  } finally {
+    if (logFd !== undefined) {
+      try {
+        fs.closeSync(logFd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  for (let attempt = 0; attempt < 80; attempt++) {
+    await sleep(250);
+    if (await daemonHealthy()) {
+      daemonEnsured = true;
+      return;
+    }
+  }
+  console.error(`Error: control daemon did not become healthy at ${baseUrl}`);
+  console.error(`See ${daemonLog} for details.`);
+  process.exit(2);
 }
 
 async function request(path: string, options: RequestInit = {}, authed = true): Promise<{ status: number; data: any }> {
@@ -174,6 +260,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'health') {
+    await ensureDaemon();
     const { status, data } = await request('/health', {}, false);
     console.log(JSON.stringify(data, null, 2));
     if (status !== 200 || data?.status !== 'ok') process.exit(1);
@@ -181,6 +268,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'tools' || cmd === 'list') {
+    await ensureDaemon();
     const { status, data } = await request('/tools');
     if (status !== 200) {
       console.error(JSON.stringify(data, null, 2));
@@ -207,6 +295,7 @@ async function main(): Promise<void> {
       console.error(`Error: ${err?.message ?? err}`);
       process.exit(2);
     }
+    await ensureDaemon();
     await callTool(name, args, raw);
     return;
   }
@@ -218,6 +307,7 @@ async function main(): Promise<void> {
       process.exit(2);
     }
     const sessionId = argv[2] || process.env.HB_SESSION || 'default';
+    await ensureDaemon();
     await callTool('browser_navigate', { url, sessionId }, raw);
     return;
   }

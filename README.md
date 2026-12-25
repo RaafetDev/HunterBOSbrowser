@@ -7,7 +7,7 @@
 - لا يوجد `POST /mcp` عام ولا منفذ منشور ولا `MCP_API_KEY` للدخول.
 - توجد daemon محلية تستمع فقط على `127.0.0.1:37421` داخل الحاوية.
 - تتحكم بها من **Daytona MCP** عبر أداة `sandbox_exec` بتشغيل CLI المحلي `hb`.
-- الحاوية خاصة (`public: false`) ومبنية من Snapshot خاص بالمؤسسة، ويُولَّد توكن التحكم المحلي عشوائياً عند أول تشغيل ولا يُخزَّن في الصورة.
+- الحاوية خاصة (`public: false`) ومبنية مباشرة من `Dockerfile`، ويُولَّد توكن التحكم المحلي عشوائياً عند أول تشغيل ولا يُخزَّن في الصورة.
 
 > النسخة القديمة (خادم MCP المستقل v1.1.0) باقية على الفرع `master`. هذه النسخة الجديدة على الفرع `daytona-mcp`.
 
@@ -51,44 +51,33 @@ export DAYTONA_API_KEY="dtn_..."
 export DAYTONA_API_URL="https://app.daytona.io/api"
 ```
 
-### 2) إنشاء Snapshot خاص من Dockerfile
-
-```bash
-daytona-v0 snapshot create hunterbosbrowser-daytona-v2 \
-  --dockerfile ./Dockerfile \
-  --context package.json \
-  --context package-lock.json \
-  --context tsconfig.json \
-  --context src \
-  --cpu 2 --memory 4 --disk 8
-```
-
-الصورة مبنية على `mcr.microsoft.com/playwright:v1.66.1-noble` (Node 22 + Chromium + مكتبات النظام) وتُنشئ مستخدمًا غير جذري `hb` وأمر `hb` في `/usr/local/bin/hb`.
-
-### 3) إنشاء Sandbox خاص من الـ Snapshot
+### 2) إنشاء Sandbox خاص مباشرة من Dockerfile
 
 ```bash
 daytona-v0 create \
-  --snapshot hunterbosbrowser-daytona-v2 \
+  -f ./Dockerfile \
+  -c . \
   --name hunterbosbrowser \
   --auto-stop 0 \
-  --auto-delete -1
+  --auto-delete -1 \
+  --cpu 2 --memory 4 --disk 8
 ```
 
 - **لا تستخدم `--public`**: الحاوية تبقى خاصة.
-- `--auto-stop 0` يمنع إيقاف الحاوية تلقائيًا أثناء الخمول.
+- `--auto-stop 0` يمنع إيقاف الحاوية تلقائيًا أثناء الخمول، و`--auto-delete -1` يمنع حذفها.
+- الصورة مبنية على `mcr.microsoft.com/playwright:v1.66.1-noble` (Node 22 + Chromium + مكتبات النظام) وتُنشئ مستخدمًا غير جذري `hb` وأمر `hb` في `/usr/local/bin/hb`.
+- إن كان مفتاح API يملك صلاحية `write:snapshots` يمكن بدلاً من ذلك إنشاء Snapshot عبر `daytona-v0 snapshot create` ثم `daytona-v0 create --snapshot <name>`؛ المفتاح الحالي يملك `write:sandboxes` فقط لذلك المسار المباشر أعلاه هو المستخدم.
+- **على Windows** شغّل أمر الإنشاء من WSL أو Linux/macOS (CLI الخاص بـ Windows v0 يرفع مسارات سيئة في سياق البناء؛ نجح الإنشاء من WSL).
 
-### 4) التحقق والتشغيل
+### 3) التحقق والتشغيل
 
-عند إقلاع الحاوية يبدأ الـ daemon تلقائيًا (إن لم يبدأ، شغّله يدويًا):
+Daytona يستبدل `CMD` الخاص بالحاوية بأمر الإبقاء على قيد الحياة، لذلك **أمر `hb` يشغّل الـ daemon المحلي تلقائيًا عند أول استخدام** (detached) ثم يتصل به:
 
 ```bash
 daytona-v0 exec <sandbox-id> -- hb health
-
-# إن لم يكن الـ daemon يعمل:
-daytona-v0 exec <sandbox-id> -- bash -lc \
-  'nohup node /opt/hunterbosbrowser/dist/index.js >/tmp/hunterbos-daemon.log 2>&1 &'
 ```
+
+بعد أول أمر يعمل الـ daemon في الخلفية على `127.0.0.1:37421` وتُكتب سجلاته في `/tmp/hunterbos-daemon.log`. إذا أُعيد تشغيل الـ Sandbox تُعاد العملية تلقائيًا عند أول أمر `hb` تالٍ.
 
 مثال فحص الصحة:
 
@@ -253,6 +242,9 @@ hb tool captcha_solve '{
 | `MAX_SESSIONS` | الحد الأقصى لعدد الجلسات | `32` |
 | `TASK_TTL_SEC` | عمر المهام غير المتزامنة (ثانية) | `600` |
 | `LOG_LEVEL` | مستوى السجلات | `info` |
+| `HB_DAEMON_LOG` | مسار سجل تشغيل الـ daemon التلقائي من `hb` | `/tmp/hunterbos-daemon.log` |
+
+> **ملاحظة شبكة Daytona:** الحسابات في Tier 1/2 تقيّد الخروج عبر الجدار الناري إلى الخدمات الأساسية فقط (GitHub وnpm وPyPI ومزودي النماذج...). في هذا الوضع تفشل زيارة مواقع عامة مثل `example.com` بـ `ERR_CONNECTION_RESET`، بينما تعمل زيارة `https://github.com` بشكل طبيعي. لفتح الإنترنت الكامل للحاوية يلزم ترقية المؤسسة إلى Tier 3+ أو ضبط سياسة الشبكة على مستوى المؤسسة، أو تمرير `outboundProxyUrl` عند إنشاء الـ Sandbox.
 
 ---
 
