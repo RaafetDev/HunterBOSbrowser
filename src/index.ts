@@ -4,7 +4,7 @@
  *
  * Runs a loopback control daemon inside the private Daytona sandbox. There is
  * no public MCP endpoint and no externally reachable HTTP port. Agents use the
- * Daytona MCP `sandbox_exec` tool to run `hb ...` commands inside the sandbox.
+ * Daytona MCP `execute_command` tool to run `hb ...` commands inside the sandbox.
  */
 import { config as dotenvConfig } from 'dotenv';
 import {
@@ -35,7 +35,7 @@ controlServer.listen(port, cfg.controlHost, async () => {
   console.log(`${APP_NAME} v${APP_VERSION} (${APP_EDITION}) starting`);
   console.log(`Control daemon: http://${cfg.controlHost}:${port} (loopback only)`);
   console.log(`Control token file: ${cfg.controlTokenFile}`);
-  console.log('No MCP HTTP server is started. Drive this sandbox via Daytona MCP sandbox_exec -> hb ...');
+  console.log('No MCP HTTP server is started. Drive this sandbox via Daytona MCP execute_command -> hb ...');
   console.log(`Tools loaded: ${getToolsList().length}`);
   console.log('Auto-solve: recaptchaV2=true, recaptchaV3=true, hcaptcha=true, turnstile=true');
 

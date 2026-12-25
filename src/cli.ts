@@ -3,7 +3,7 @@
 /**
  * `hb` — HunterBOSbrowser CLI for Daytona MCP.
  *
- * Runs inside the private sandbox (via Daytona MCP `sandbox_exec`) and talks
+ * Runs inside the private sandbox (via Daytona MCP `execute_command`) and talks
  * only to the loopback control daemon started by `dist/index.js`. The daemon
  * is started automatically on first use (Daytona overrides container CMDs),
  * so every command works even after a sandbox restart.
@@ -48,7 +48,7 @@ const HELP = `${APP_NAME} v${APP_VERSION} (${APP_EDITION})
 
 Local CLI inside the private Daytona sandbox. It calls the loopback daemon
 (auto-started on first use); it does not start or expose an MCP server.
-Control it from Daytona MCP with the sandbox_exec tool, e.g.:
+Control it from Daytona MCP with the execute_command tool, e.g.:
   hb tool browser_navigate '{"url":"https://example.com","sessionId":"main"}'
 
 Usage:

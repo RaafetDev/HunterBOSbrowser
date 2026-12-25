@@ -3,7 +3,7 @@
  * HunterBOSbrowser — loopback control daemon.
  *
  * This is intentionally NOT an MCP server and NOT reachable from outside the
- * sandbox. The Daytona MCP `sandbox_exec` tool runs the `hb` CLI inside the
+ * sandbox. The Daytona MCP `execute_command` tool runs the `hb` CLI inside the
  * sandbox, and `hb` calls this local HTTP server on 127.0.0.1.
  *
  * Routes:

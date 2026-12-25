@@ -36,5 +36,5 @@ daytona-v0 create \
   --cpu "$CPU" --memory "$MEMORY" --disk "$DISK"
 
 echo "==> Done. Find the sandbox ID with: daytona-v0 list --format json"
-echo "    Health check via Daytona MCP sandbox_exec: hb health"
+echo "    Health check via Daytona MCP execute_command: hb health"
 echo "    (the hb CLI auto-starts the loopback daemon on first use)"

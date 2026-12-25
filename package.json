@@ -1,7 +1,7 @@
 {
   "name": "hunterbosbrowser",
   "version": "2.0.0",
-  "description": "HunterBOSbrowser — Daytona MCP edition: private-sandbox headless browser worker controlled via Daytona MCP sandbox_exec (no public MCP server)",
+  "description": "HunterBOSbrowser — Daytona MCP edition: private-sandbox headless browser worker controlled via Daytona MCP execute_command (no public MCP server)",
   "type": "module",
   "main": "dist/index.js",
   "bin": {

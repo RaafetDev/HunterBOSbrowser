@@ -5,7 +5,7 @@
 #
 # There is NO exposed MCP server and NO published port. The container runs a
 # loopback-only control daemon (127.0.0.1:37421) that the `hb` CLI calls from
-# inside the sandbox. Agents drive it with Daytona MCP's `sandbox_exec` tool.
+# inside the sandbox. Agents drive it with Daytona MCP's `execute_command` tool.
 #
 # Build locally:
 #   docker build -t hunterbosbrowser:2.0.0 .
@@ -51,7 +51,7 @@ COPY --from=builder /app/package.json /app/package-lock.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 
-# `hb` wrapper used by Daytona MCP `sandbox_exec`; creates an unprivileged user
+# `hb` wrapper used by Daytona MCP `execute_command`; creates an unprivileged user
 # and a private directory for the runtime-generated local control token.
 RUN printf '%s\n' '#!/usr/bin/env bash' 'exec node /opt/hunterbosbrowser/dist/cli.js "$@"' > /usr/local/bin/hb \
     && chmod 755 /usr/local/bin/hb \

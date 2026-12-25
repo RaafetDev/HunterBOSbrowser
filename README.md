@@ -6,7 +6,7 @@
 
 - لا يوجد `POST /mcp` عام ولا منفذ منشور ولا `MCP_API_KEY` للدخول.
 - توجد daemon محلية تستمع فقط على `127.0.0.1:37421` داخل الحاوية.
-- تتحكم بها من **Daytona MCP** عبر أداة `sandbox_exec` بتشغيل CLI المحلي `hb`.
+- تتحكم بها من **Daytona MCP** عبر أداة `execute_command` بتشغيل CLI المحلي `hb`.
 - الحاوية خاصة (`public: false`) ومبنية مباشرة من `Dockerfile`، ويُولَّد توكن التحكم المحلي عشوائياً عند أول تشغيل ولا يُخزَّن في الصورة.
 
 > النسخة القديمة (خادم MCP المستقل v1.1.0) باقية على الفرع `master`. هذه النسخة الجديدة على الفرع `daytona-mcp`.
@@ -18,11 +18,11 @@
 ```text
 Agent / OpenCode / Claude / Codex
         │
-        │  Daytona MCP (sandbox_exec / files / processes)
+        │  Daytona MCP (execute_command / files / processes)
         ▼
 ┌─────────────────────────────────────────────────────┐
 │ Daytona Private Sandbox (container)                 │
-│  sandbox_exec:  hb tool browser_navigate '{...}'    │
+│  execute_command:  hb tool browser_navigate '{...}'    │
 │        │                                            │
 │        ▼  127.0.0.1:37421 (loopback + local token)  │
 │  HunterBOSbrowser daemon (Node 22 + Playwright)     │
@@ -33,7 +33,7 @@ Agent / OpenCode / Claude / Codex
 ```
 
 - **بدون سيرفر MCP:** لا نضيف Express/MCP transport ولا نفتح منفذًا عامًا.
-- **Daytona MCP هو لوحة التحكم:** أدوات مثل `sandbox_exec` و`sandbox_read_file` و`sandbox_write_file` تدير الحاوية.
+- **Daytona MCP هو لوحة التحكم:** أدوات مثل `execute_command` و`file_upload` و`file_download` و`list_files` تدير الحاوية.
 - **CLI `hb`:** واجهة بسيطة داخل الحاوية ترسل أوامر الأدوات إلى الـ daemon المحلي وتطبع JSON.
 - **نفس أدوات v1:** 45 أداة متصفح (تنقّل، لقطات شاشة، استخراج بيانات، شبكة، CSP، جلسات) + `captcha_solve`.
 
@@ -135,17 +135,16 @@ daytona-v0 exec <sandbox-id> -- hb health
 }
 ```
 
-بعد الاتصال استخدم أداة `sandbox_exec` مع رقم الـ Sandbox:
+بعد الاتصال استخدم أداة `execute_command` مع رقم الـ Sandbox:
 
 ```json
 {
-  "sandboxId": "<sandbox-id>",
-  "command": "hb tool browser_navigate '{\"url\":\"https://example.com\",\"sessionId\":\"main\"}'",
-  "timeout": 60
+  "id": "<sandbox-id>",
+  "command": "hb tool browser_navigate '{\"url\":\"https://github.com\",\"sessionId\":\"main\"}'"
 }
 ```
 
-أو حسب مخطط الأداة الذي يعرضه خادم Daytona MCP لديك (بعض الإصدارات تستخدم `sandboxId` و`command` مباشرة، وبعضها يغلفها في `request`).
+مخطط `execute_command` في CLI المحلي `daytona-v0` 0.244.0 هو `{ "id": "...", "command": "..." }` (تم التحقق منه عبر `tools/list`). بعض الإصدارات أو الخوادم البعيدة قد تسمي الأداة `sandbox_exec` أو تغلف الحقول داخل `request`؛ استخدم دائمًا مخطط الأداة الذي يعرضه خادم Daytona MCP لديك.
 
 ### استخدام CLI `hb` داخل الحاوية
 
@@ -273,7 +272,7 @@ docker exec hunterbosbrowser hb health
 docker exec hunterbosbrowser hb nav https://example.com main
 ```
 
-لا يوجد `-p` أو منفذ منشور: التحكم يمر عبر `docker exec` أو Daytona MCP `sandbox_exec` فقط.
+لا يوجد `-p` أو منفذ منشور: التحكم يمر عبر `docker exec` أو Daytona MCP `execute_command` فقط.
 
 ---
 
@@ -294,7 +293,7 @@ docker exec hunterbosbrowser hb nav https://example.com main
 src/
   index.ts     # نقطة تشغيل daemon المحلي (loopback فقط)
   control.ts   # خادم HTTP محلي على 127.0.0.1 مع توكن
-  cli.ts       # أمر hb للتحكم من Daytona MCP sandbox_exec
+  cli.ts       # أمر hb للتحكم من Daytona MCP execute_command
   tools.ts     # 45 أداة متصفح + captcha_solve
   browser.ts   # إدارة Playwright/Chromium والجلسات
   security.ts  # SSRF + robots + rate limiter
