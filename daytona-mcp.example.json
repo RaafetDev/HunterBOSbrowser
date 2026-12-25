@@ -1,0 +1,13 @@
+{
+  "mcp": {
+    "daytona": {
+      "type": "local",
+      "command": ["daytona-v0", "mcp", "start"],
+      "environment": {
+        "DAYTONA_API_KEY": "dtn_REPLACE_WITH_YOUR_KEY",
+        "DAYTONA_API_URL": "https://app.daytona.io/api"
+      },
+      "enabled": true
+    }
+  }
+}

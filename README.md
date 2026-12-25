@@ -1,317 +1,315 @@
-# HunterBOSbrowser
+# HunterBOSbrowser — Daytona MCP Edition (v2.0.0)
 
-**خادم MCP للتحكم في المتصفح بدون رأس مع حل تلقائي مدمج لـ CAPTCHA (12 نوع)**
+**متصفح Chromium يعمل داخل حاوية Daytona خاصة، دون سيرفر MCP خاص به — التحكم يتم مباشرة من Daytona MCP.**
 
-HunterBOSbrowser هو خادم MCP (Model Context Protocol) مكتوب بـ Node.js يستخدم Playwright للتحكم في متصفح Chromium بدون رأس (headless)، مع حل تلقائي مدمج لجميع أنواع CAPTCHA المدعومة من ohmycaptcha.
+هذه النسخة (الفرع `daytona-mcp`) تحوّل HunterBOSbrowser من خادم MCP عام يستمع على منفذ HTTP إلى **عامل متصفح (browser worker) يعمل داخل Daytona Sandbox خاص**:
 
-## المزايا
+- لا يوجد `POST /mcp` عام ولا منفذ منشور ولا `MCP_API_KEY` للدخول.
+- توجد daemon محلية تستمع فقط على `127.0.0.1:37421` داخل الحاوية.
+- تتحكم بها من **Daytona MCP** عبر أداة `sandbox_exec` بتشغيل CLI المحلي `hb`.
+- الحاوية خاصة (`public: false`) ومبنية من Snapshot خاص بالمؤسسة، ويُولَّد توكن التحكم المحلي عشوائياً عند أول تشغيل ولا يُخزَّن في الصورة.
 
-- ✅ **حل تلقائي لـ 12 نوع CAPTCHA:**
-  - reCAPTCHA v3 (6 أنواع)
-  - reCAPTCHA v2 (3 أنواع)
-  - hCaptcha (1 نوع)
-  - Cloudflare Turnstile (2 نوع)
+> النسخة القديمة (خادم MCP المستقل v1.1.0) باقية على الفرع `master`. هذه النسخة الجديدة على الفرع `daytona-mcp`.
 
-- ✅ **تحكم كامل في المتصفح عبر MCP:**
-  - التنقل إلى URLs
-  - أخذ لقطات شاشة
-  - استخراج المحتوى
-  - حل CAPTCHA
+---
 
-- ✅ **محسّن لـ Render free tier:**
-  - استخدام ذاكرة منخفض (512MB RAM)
-  - بدء سريع
-  - صورة Docker محسّنة
+## المعمارية
 
-- ✅ **أمان مدمج:**
-  - حماية SSRF
-  - فحص robots.txt
-  - تحديد معدل الطلبات
-  - مصادقة Bearer token
-
-## المتطلبات
-
-- Node.js 20+
-- npm 10+
-- Docker (للنشر على Render)
-
-## التثبيت المحلي
-
-```bash
-# استنساخ المستودع
-git clone https://github.com/RaafetDev/HunterBOSbrowser.git
-cd HunterBOSbrowser
-
-# تثبيت الاعتمادات
-npm install
-
-# تثبيت متصفح Playwright
-npx playwright install chromium
-
-# نسخ ملف البيئة
-cp .env.example .env
-
-# تعديل .env وإضافة MCP_API_KEY
-# MCP_API_KEY=your-secret-key-here
-
-# البناء
-npm run build
-
-# التشغيل
-npm start
+```text
+Agent / OpenCode / Claude / Codex
+        │
+        │  Daytona MCP (sandbox_exec / files / processes)
+        ▼
+┌─────────────────────────────────────────────────────┐
+│ Daytona Private Sandbox (container)                 │
+│  sandbox_exec:  hb tool browser_navigate '{...}'    │
+│        │                                            │
+│        ▼  127.0.0.1:37421 (loopback + local token)  │
+│  HunterBOSbrowser daemon (Node 22 + Playwright)     │
+│        │                                            │
+│        ▼                                            │
+│  Chromium headless (12 نوع CAPTCHA + 45 أداة)       │
+└─────────────────────────────────────────────────────┘
 ```
 
-## متغيرات البيئة
+- **بدون سيرفر MCP:** لا نضيف Express/MCP transport ولا نفتح منفذًا عامًا.
+- **Daytona MCP هو لوحة التحكم:** أدوات مثل `sandbox_exec` و`sandbox_read_file` و`sandbox_write_file` تدير الحاوية.
+- **CLI `hb`:** واجهة بسيطة داخل الحاوية ترسل أوامر الأدوات إلى الـ daemon المحلي وتطبع JSON.
+- **نفس أدوات v1:** 45 أداة متصفح (تنقّل، لقطات شاشة، استخراج بيانات، شبكة، CSP، جلسات) + `captcha_solve`.
 
-| المتغير | الوصف | الافتراضي |
-|---------|-------|-----------|
-| `PORT` | منفذ الخادم | `10000` |
-| `HOST` | عنوان الاستماع | `0.0.0.0` |
-| `MCP_API_KEY` | مفتاح المصادقة (مطلوب للنشر العام) | - |
-| `BROWSER_HEADLESS` | تشغيل المتصفح بدون رأس | `true` |
-| `BROWSER_TIMEOUT` | مهلة المتصفح (ثوانٍ) | `30` |
-| `CAPTCHA_RETRIES` | عدد المحاولات لحل CAPTCHA | `3` |
-| `CAPTCHA_TIMEOUT` | مهلة حل CAPTCHA (ثوانٍ) | `30` |
-| `ALLOW_PRIVATE_NETWORKS` | السماح بالشبكات الخاصة | `false` |
-| `ROBOTS_POLICY` | سياسة robots.txt (off/warn/enforce) | `warn` |
-| `MAX_CONCURRENT_TASKS` | الحد الأقصى لمهام حل CAPTCHA المتزامنة | `2` |
-| `SESSION_TTL_SEC` | مدة بقاء جلسة المتصفح الخاملة (ثانية) | `900` |
-| `MAX_SESSIONS` | الحد الأقصى لعدد الجلسات المحفوظة | `32` |
-| `TASK_TTL_SEC` | مدة صلاحية المهام غير المتزامنة (ثانية) | `600` |
-| `MAX_MCP_BODY_BYTES` | الحد الأقصى لحجم طلب MCP (بايت) | `4000000` |
-| `RATE_LIMIT_PER_MINUTE` | تحديد معدل الطلبات في الدقيقة | `120` |
-| `PREWARM_BROWSER` | تشغيل المتصفح مسبقاً عند الإقلاع | `true` |
-| `LOG_LEVEL` | مستوى السجلات | `info` |
+---
 
-## Docker (ملف Dockerfile واحد)
+## النشر على Daytona
 
-المشروع يتحول الآن إلى **Dockerfile واحد متعدد المراحل** (بناء + تشغيل) مع:
-- `npm ci` من ملف `package-lock.json` لبناء قابل للتكرار
-- تثبيت Chromium ومكتبات النظام تلقائياً عبر Playwright
-- تشغيل بصلاحيات مستخدم غير جذر (`node`)
-- فحص صحة مدمج (`HEALTHCHECK`) وإيقاف نظيف عبر `tini`
+### 1) المتطلبات
+
+- Daytona CLI v0 مثبت (`daytona-v0`) أو استخدام REST API.
+- مفتاح Daytona API يُصدَّر في البيئة:
 
 ```bash
-# بناء الصورة
-docker build -t hunterbosbrowser .
-
-# تشغيل الخدمة
-docker run -d --name hunterbosbrowser -p 10000:10000 \
-  -e MCP_API_KEY=your-secret-key-here \
-  -e RATE_LIMIT_PER_MINUTE=120 \
-  hunterbosbrowser
-
-# فحص الصحة
-curl http://localhost:10000/health
+export DAYTONA_API_KEY="dtn_..."
+export DAYTONA_API_URL="https://app.daytona.io/api"
 ```
 
-## النشر على InstaBox
-
-يمكن تشغيل الخدمة على آلة InstaBox (Linux VM) ثم نشر المنفذ للحصول على رابط HTTPS عام:
+### 2) إنشاء Snapshot خاص من Dockerfile
 
 ```bash
-export INSTABOX_API_KEY=ibk_...
-git clone https://github.com/RaafetDev/HunterBOSbrowser.git
-cd HunterBOSbrowser
-docker build -t hunterbosbrowser .
-docker run -d --restart unless-stopped -p 10000:10000 \
-  -e MCP_API_KEY="$MCP_API_KEY" hunterbosbrowser
-# نشر المنفذ (يعيد رابط https://10000-<machine-id>.<domain>)
-instabox port publish <machine> 10000
+daytona-v0 snapshot create hunterbosbrowser-daytona-v2 \
+  --dockerfile ./Dockerfile \
+  --context package.json \
+  --context package-lock.json \
+  --context tsconfig.json \
+  --context src \
+  --cpu 2 --memory 4 --disk 8
 ```
 
-بعد النشر:
-- **MCP endpoint:** `https://<port-url>/mcp`
-- **Health check:** `https://<port-url>/health`
-- أرسل `Authorization: Bearer <MCP_API_KEY>` مع كل طلب MCP.
+الصورة مبنية على `mcr.microsoft.com/playwright:v1.66.1-noble` (Node 22 + Chromium + مكتبات النظام) وتُنشئ مستخدمًا غير جذري `hb` وأمر `hb` في `/usr/local/bin/hb`.
 
-## النشر على Render
-
-### الطريقة 1: استخدام Blueprint
-
-1. ادفع المستودع إلى GitHub
-2. في لوحة تحكم Render: **New → Blueprint**
-3. اربط المستودع
-4. أضف `MCP_API_KEY` في لوحة التحكم
-5. انتظر حتى ينتهي البناء
-
-### الطريقة 2: استخدام Render CLI
+### 3) إنشاء Sandbox خاص من الـ Snapshot
 
 ```bash
-# تثبيت Render CLI
-npm install -g render-cli
-
-# تسجيل الدخول
-render login
-
-# نشر Blueprint
-render blueprints apply render.yaml
+daytona-v0 create \
+  --snapshot hunterbosbrowser-daytona-v2 \
+  --name hunterbosbrowser \
+  --auto-stop 0 \
+  --auto-delete -1
 ```
 
-### الطريقة 3: إنشاء خدمة يدوياً
+- **لا تستخدم `--public`**: الحاوية تبقى خاصة.
+- `--auto-stop 0` يمنع إيقاف الحاوية تلقائيًا أثناء الخمول.
 
-1. في لوحة تحكم Render: **New → Web Service**
-2. اربط مستودع GitHub
-3. اختر **Docker** runtime
-4. أضف متغيرات البيئة:
-   - `MCP_API_KEY` (مطلوب)
-   - `BROWSER_HEADLESS=true`
-   - `BROWSER_TIMEOUT=30`
-5. انقر **Deploy**
+### 4) التحقق والتشغيل
 
-## استخدام MCP
-
-### نقطة النهاية
-
-- **MCP endpoint:** `https://<service>.onrender.com/mcp`
-- **Health check:** `https://<service>.onrender.com/health`
-
-### المصادقة
-
-جميع الطلبات تتطلب مصادقة Bearer token:
+عند إقلاع الحاوية يبدأ الـ daemon تلقائيًا (إن لم يبدأ، شغّله يدويًا):
 
 ```bash
-curl -X POST https://<service>.onrender.com/mcp \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <MCP_API_KEY>" \
-  -d '{
-    "jsonrpc": "2.0",
-    "id": 1,
-    "method": "tools/list"
-  }'
+daytona-v0 exec <sandbox-id> -- hb health
+
+# إن لم يكن الـ daemon يعمل:
+daytona-v0 exec <sandbox-id> -- bash -lc \
+  'nohup node /opt/hunterbosbrowser/dist/index.js >/tmp/hunterbos-daemon.log 2>&1 &'
 ```
 
-### الأدوات المتاحة
-
-#### 1. `browser_navigate`
-
-التنقل إلى URL واستخراج المحتوى:
+مثال فحص الصحة:
 
 ```json
 {
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "tools/call",
-  "params": {
-    "name": "browser_navigate",
-    "arguments": {
-      "url": "https://example.com"
+  "status": "ok",
+  "app": "HunterBOSbrowser",
+  "version": "2.0.0",
+  "edition": "daytona-mcp",
+  "runtime": "daytona-private-sandbox",
+  "control": { "host": "127.0.0.1", "port": 37421, "loopbackOnly": true },
+  "browser": { "ready": true, "activeSessions": 0 },
+  "toolCount": 45
+}
+```
+
+---
+
+## التحكم عبر Daytona MCP
+
+### إعداد MCP (محلي عبر Daytona CLI)
+
+أضف خادم Daytona MCP في إعدادات العميل. لـ OpenCode:
+
+```json
+{
+  "mcp": {
+    "daytona": {
+      "type": "local",
+      "command": ["daytona-v0", "mcp", "start"],
+      "environment": {
+        "DAYTONA_API_KEY": "dtn_...",
+        "DAYTONA_API_URL": "https://app.daytona.io/api"
+      },
+      "enabled": true
     }
   }
 }
 ```
 
-#### 2. `browser_screenshot`
-
-أخذ لقطة شاشة:
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "tools/call",
-  "params": {
-    "name": "browser_screenshot",
-    "arguments": {
-      "url": "https://example.com",
-      "fullPage": true
-    }
-  }
-}
-```
-
-#### 3. `captcha_solve`
-
-حل CAPTCHA (يدعم 12 نوع):
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "tools/call",
-  "params": {
-    "name": "captcha_solve",
-    "arguments": {
-      "type": "RecaptchaV3TaskProxyless",
-      "websiteURL": "https://example.com",
-      "websiteKey": "6LcR_okUAAAAAPYrPe-HK_0RULO1aZM15ENyM-Mf",
-      "pageAction": "homepage"
-    }
-  }
-}
-```
-
-### أنواع CAPTCHA المدعومة
-
-| النوع | الوصف |
-|-------|-------|
-| `RecaptchaV3TaskProxyless` | reCAPTCHA v3 عادي |
-| `RecaptchaV3TaskProxylessM1` | reCAPTCHA v3 M1 |
-| `RecaptchaV3TaskProxylessM1S7` | reCAPTCHA v3 M1 S7 |
-| `RecaptchaV3TaskProxylessM1S9` | reCAPTCHA v3 M1 S9 |
-| `RecaptchaV3EnterpriseTask` | reCAPTCHA v3 Enterprise |
-| `RecaptchaV3EnterpriseTaskM1` | reCAPTCHA v3 Enterprise M1 |
-| `NoCaptchaTaskProxyless` | reCAPTCHA v2 عادي |
-| `RecaptchaV2TaskProxyless` | reCAPTCHA v2 proxyless |
-| `RecaptchaV2EnterpriseTaskProxyless` | reCAPTCHA v2 Enterprise |
-| `HCaptchaTaskProxyless` | hCaptcha |
-| `TurnstileTaskProxyless` | Cloudflare Turnstile |
-| `TurnstileTaskProxylessM1` | Cloudflare Turnstile M1 |
-
-## إعداد عميل MCP
+مثال عام (Claude/Cursor/Codex):
 
 ```json
 {
   "mcpServers": {
-    "hunterbosbrowser": {
-      "type": "http",
-      "url": "https://<service>.onrender.com/mcp",
-      "headers": {
-        "Authorization": "Bearer <MCP_API_KEY>"
+    "daytona": {
+      "command": "daytona-v0",
+      "args": ["mcp", "start"],
+      "env": {
+        "DAYTONA_API_KEY": "dtn_...",
+        "DAYTONA_API_URL": "https://app.daytona.io/api"
       }
     }
   }
 }
 ```
 
-## قيود Render free tier
+بعد الاتصال استخدم أداة `sandbox_exec` مع رقم الـ Sandbox:
 
-- **الذاكرة:** 512MB RAM (كافي لتشغيل متصفح واحد)
-- **CPU:** 0.1 CPU (بطيء لكن يعمل)
-- **الخمول:** تنطفئ الخدمة بعد 15 دقيقة خمول
-- **البدء البارد:** حوالي دقيقة واحدة
-- **نظام الملفات:** مؤقت (ephemeral) - الحالة تُفقد عند إعادة التشغيل
-- **ساعات مجانية:** 750 ساعة شهرياً
+```json
+{
+  "sandboxId": "<sandbox-id>",
+  "command": "hb tool browser_navigate '{\"url\":\"https://example.com\",\"sessionId\":\"main\"}'",
+  "timeout": 60
+}
+```
 
-## الأمان والمسؤولية
+أو حسب مخطط الأداة الذي يعرضه خادم Daytona MCP لديك (بعض الإصدارات تستخدم `sandboxId` و`command` مباشرة، وبعضها يغلفها في `request`).
 
-⚠️ **تحذير مهم:**
+### استخدام CLI `hb` داخل الحاوية
 
-- هذا المشروع مخصص لأغراض البحث والتعليم فقط
-- أنت تتحمل المسؤولية الكاملة عن استخدامك
-- يجب احترام شروط خدمة المواقع المستهدفة
-- لا تستخدم هذا المشروع لانتهاك حقوق الآخرين
+```bash
+# فحص الحالة
+hb health
 
-## الترخيص
+# قائمة الأدوات
+hb tools --names
 
-MIT License - راجع ملف [LICENSE](LICENSE) للتفاصيل
+# ملاحة وحفظ الجلسة
+hb tool browser_navigate '{"url":"https://example.com","sessionId":"main"}'
+# اختصار:
+hb nav https://example.com main
 
-## المساهمة
+# قراءة نص الصفحة من نفس الجلسة
+hb tool browser_get_text '{"sessionId":"main"}'
 
-المساهمات مرحب بها! يرجى:
+# تنفيذ JavaScript
+hb tool browser_evaluate '{"sessionId":"main","script":"document.title"}'
 
-1. عمل Fork للمستودع
-2. إنشاء فرع للميزة الجديدة
-3. Commit التغييرات
-4. فتح Pull Request
+# التقاط لقطة شاشة (تُرجع base64)
+hb tool browser_screenshot '{"url":"https://example.com","sessionId":"main","fullPage":false}'
 
-## الدعم
+# لصق وسائط من ملف أو stdin
+hb tool browser_fill_form @args.json
+echo '{"sessionId":"main","selector":"input[name=q]"}' | hb tool browser_hover -
 
-للدعم والاستفسارات:
+# حل CAPTCHA
+hb tool captcha_solve '{
+  "type":"RecaptchaV3TaskProxyless",
+  "websiteURL":"https://example.com",
+  "websiteKey":"6Lc...",
+  "pageAction":"homepage"
+}'
+```
 
-- افتح Issue في GitHub
-- راجع التوثيق في [ohmycaptcha](https://github.com/shenhao-stu/ohmycaptcha)
+- كل نتيجة تُطبع JSON مع `ok` / `isError`، ورمز الخروج يكون غير صفري عند فشل الأداة.
+- `--raw` يطبع استجابة الـ daemon كاملة.
+- الـ daemon يحتفظ بجلسات المتصفح (cookies/context) حسب `sessionId`، مع تنظيف الجلسات الخاملة تلقائيًا (`SESSION_TTL_SEC`) وحد أقصى (`MAX_SESSIONS`).
+
+### إعداد بديل: Daytona Remote MCP
+
+```json
+{
+  "mcpServers": {
+    "daytona": {
+      "type": "http",
+      "url": "https://mcp.daytona.com/mcp?sandbox=<sandbox-id>",
+      "headers": {
+        "Authorization": "Bearer dtn_..."
+      }
+    }
+  }
+}
+```
+
+> ملاحظة: الخادم البعيد قد يتطلب مفتاح Project API أو OAuth حسب حسابك؛ إذا أعاد `401` استخدم خادم Daytona MCP المحلي (`daytona-v0 mcp start`) الموضح أعلاه.
 
 ---
 
-**ملاحظة:** هذا المشروع مبني على تقنيات ohmycaptcha ومخصص للاستخدام الشخصي والتعليمي.
+## الأدوات المدعومة (45 أداة)
+
+- **التنقل والصفحة:** `browser_navigate`, `browser_back`, `browser_forward`, `browser_reload`, `browser_wait_for_navigation`.
+- **اللقطات والاستخراج:** `browser_screenshot`, `browser_get_html`, `browser_get_text`, `browser_extract_text`, `browser_extract_html`, `browser_extract_attribute`, `browser_scrape_links`, `browser_scrape_images`, `browser_scrape_tables`, `browser_scrape_list`, `browser_scrape_meta`, `browser_scrape_structured`.
+- **التفاعل:** `browser_click`, `browser_type`, `browser_fill_form`, `browser_select`, `browser_hover`, `browser_scroll`, `browser_wait_for_selector`, `browser_wait_for_timeout`, `browser_press_key`, `browser_drag_and_drop`, `browser_interact`, `browser_evaluate`.
+- **الكوكيز والجلسات:** `browser_get_cookies`, `browser_set_cookie`, `browser_clear_cookies`, `browser_get_page_info`.
+- **الشبكة:** `browser_monitor_network`, `browser_get_requests`, `browser_get_responses`, `browser_intercept_request`.
+- **إعداد البيئة:** `browser_set_viewport`, `browser_set_user_agent`, `browser_enable_geolocation`, `browser_set_timezone`.
+- **CSP:** `browser_analyze_csp`, `browser_bypass_csp`, `browser_remove_csp`.
+- **CAPTCHA:** `captcha_solve` (12 نوعًا: reCAPTCHA v2/v3/Enterprise، hCaptcha، Turnstile).
+
+---
+
+## متغيرات البيئة
+
+| المتغير | الوصف | الافتراضي |
+|---|---|---|
+| `CONTROL_HOST` | عنوان استماع الـ daemon المحلي (يُفضّل أن يبقى loopback) | `127.0.0.1` |
+| `CONTROL_PORT` | منفذ الـ daemon المحلي داخل الحاوية | `37421` |
+| `CONTROL_TOKEN` | توكن صريح (اختياري) بدلاً من ملف التوكن | - |
+| `CONTROL_TOKEN_FILE` | مسار ملف التوكن المحلي (يُنشأ تلقائيًا) | `<cwd>/.hunterbos/control-token` |
+| `PREWARM_BROWSER` | تشغيل Chromium عند إقلاع الـ daemon | `true` |
+| `BROWSER_HEADLESS` | تشغيل Chromium بدون واجهة | `true` |
+| `BROWSER_TIMEOUT` | مهلة التنقل/التشغيل (ثانية) | `30` |
+| `BROWSER_EXECUTABLE_PATH` | مسار Chromium مخصص (اختياري) | - |
+| `CAPTCHA_RETRIES` | عدد محاولات حل CAPTCHA | `3` |
+| `CAPTCHA_TIMEOUT` | مهلة حل CAPTCHA (ثانية) | `30` |
+| `ALLOW_PRIVATE_NETWORKS` | السماح بالوصول إلى الشبكات الخاصة (SSRF) | `false` |
+| `ALLOWED_HOSTS` | قائمة نطاقات مسموحة مفصولة بفواصل (اختياري) | - |
+| `ROBOTS_POLICY` | سياسة robots.txt: `off` / `warn` / `enforce` | `warn` |
+| `MAX_CONCURRENT_TASKS` | الحد الأقصى للمهام المتزامنة | `2` |
+| `SESSION_TTL_SEC` | عمر جلسة المتصفح الخاملة (ثانية) | `900` |
+| `MAX_SESSIONS` | الحد الأقصى لعدد الجلسات | `32` |
+| `TASK_TTL_SEC` | عمر المهام غير المتزامنة (ثانية) | `600` |
+| `LOG_LEVEL` | مستوى السجلات | `info` |
+
+---
+
+## التشغيل المحلي (بدون Daytona)
+
+```bash
+npm ci
+npx playwright install chromium   # إن لم يكن Chromium مثبتًا
+npm run build
+
+# نافذة 1: تشغيل الـ daemon المحلي
+npm start
+
+# نافذة 2: استخدام CLI
+node dist/cli.js health
+node dist/cli.js nav https://example.com main
+node dist/cli.js tool browser_get_text '{"sessionId":"main"}'
+```
+
+أو عبر Docker محليًا:
+
+```bash
+docker build -t hunterbosbrowser:2.0.0 .
+docker run -d --name hunterbosbrowser hunterbosbrowser:2.0.0
+docker exec hunterbosbrowser hb health
+docker exec hunterbosbrowser hb nav https://example.com main
+```
+
+لا يوجد `-p` أو منفذ منشور: التحكم يمر عبر `docker exec` أو Daytona MCP `sandbox_exec` فقط.
+
+---
+
+## الأمان
+
+- الحاوية خاصة افتراضيًا ولا تنشر أي منفذ.
+- الـ daemon يستمع على `127.0.0.1` فقط، ويرفض الربط على عنوان غير loopback إلا عند `ALLOW_REMOTE_CONTROL=true` صراحةً.
+- توكن محلي عشوائي 256-bit يُكتب بصلاحيات `0600` عند أول تشغيل.
+- فحص SSRF لعناوين IPv4/IPv6 الخاصة وloopback وmetadata.
+- لا تضع مفاتيح Daytona API أو غيرها داخل الـ Dockerfile أو الـ Snapshot؛ مرّر `DAYTONA_API_KEY` فقط إلى عميل MCP على جهازك الموثوق.
+- استخدم HunterBOSbrowser وفق شروط المواقع التي تزورها وسياساتها؛ ميزة حل CAPTCHA مسؤولية المستخدم.
+
+---
+
+## البنية
+
+```text
+src/
+  index.ts     # نقطة تشغيل daemon المحلي (loopback فقط)
+  control.ts   # خادم HTTP محلي على 127.0.0.1 مع توكن
+  cli.ts       # أمر hb للتحكم من Daytona MCP sandbox_exec
+  tools.ts     # 45 أداة متصفح + captcha_solve
+  browser.ts   # إدارة Playwright/Chromium والجلسات
+  security.ts  # SSRF + robots + rate limiter
+  solvers/     # حلول CAPTCHA
+Dockerfile     # صورة خاصة متعددة المراحل (Node 22 + Chromium)
+```
+
+## الترخيص
+
+MIT License.

@@ -1,40 +1,42 @@
 // @ts-nocheck
 /**
- * HunterBOSbrowser — entry point.
+ * HunterBOSbrowser — Daytona MCP edition entrypoint.
  *
- * Usage:
- *   npm run build   # compile TypeScript
- *   npm start       # run dist/index.js
- *
- * Environment variables are loaded from .env (if present) via dotenv,
- * then from process.env (container / platform runtime).
+ * Runs a loopback control daemon inside the private Daytona sandbox. There is
+ * no public MCP endpoint and no externally reachable HTTP port. Agents use the
+ * Daytona MCP `sandbox_exec` tool to run `hb ...` commands inside the sandbox.
  */
 import { config as dotenvConfig } from 'dotenv';
-import { createServer } from 'http';
-import { APP_NAME, APP_VERSION, loadConfig } from './config.js';
-import { createExpressApp } from './mcp.js';
+import {
+  APP_NAME,
+  APP_VERSION,
+  APP_EDITION,
+  loadConfig,
+} from './config.js';
 import { BrowserManager } from './browser.js';
+import { createControlServer } from './control.js';
+import { getToolsList } from './tools.js';
 
 dotenvConfig();
 
 const cfg = loadConfig();
 const browserManager = new BrowserManager(cfg);
+const controlServer = createControlServer(cfg, browserManager);
+const port = cfg.controlPort;
+const host = cfg.controlHost;
 
-const app = createExpressApp(cfg, browserManager);
-const port = cfg.port;
-const host = cfg.host;
+const loopbackHosts = new Set(['127.0.0.1', 'localhost', '::1']);
+if (!loopbackHosts.has(host) && process.env.ALLOW_REMOTE_CONTROL !== 'true') {
+  console.warn(`Refusing non-loopback CONTROL_HOST=${host}; binding to 127.0.0.1 instead.`);
+  cfg.controlHost = '127.0.0.1';
+}
 
-const httpServer = createServer(app);
-// Browser tool calls can be long-running; keep generous HTTP timeouts.
-httpServer.requestTimeout = 300_000;
-httpServer.headersTimeout = 65_000;
-httpServer.keepAliveTimeout = 65_000;
-
-httpServer.listen(port, host, async () => {
-  console.log(`${APP_NAME} v${APP_VERSION} listening on http://${host}:${port}`);
-  console.log(`MCP endpoint: http://${host}:${port}/mcp`);
-  console.log(`Health: http://${host}:${port}/health`);
-  console.log(`Auth configured: ${!!cfg.mcpApiKey}`);
+controlServer.listen(port, cfg.controlHost, async () => {
+  console.log(`${APP_NAME} v${APP_VERSION} (${APP_EDITION}) starting`);
+  console.log(`Control daemon: http://${cfg.controlHost}:${port} (loopback only)`);
+  console.log(`Control token file: ${cfg.controlTokenFile}`);
+  console.log('No MCP HTTP server is started. Drive this sandbox via Daytona MCP sandbox_exec -> hb ...');
+  console.log(`Tools loaded: ${getToolsList().length}`);
   console.log('Auto-solve: recaptchaV2=true, recaptchaV3=true, hcaptcha=true, turnstile=true');
 
   if (cfg.prewarmBrowser) {
@@ -42,9 +44,14 @@ httpServer.listen(port, host, async () => {
       await browserManager.getBrowser();
       console.log('Browser pre-warmed successfully');
     } catch (err) {
-      console.warn('Browser pre-warm failed (will launch on first request):', err);
+      console.warn('Browser pre-warm failed (will launch on first request):', err?.message ?? err);
     }
   }
+});
+
+controlServer.on('error', (err: any) => {
+  console.error('Control daemon failed:', err?.message ?? err);
+  process.exit(1);
 });
 
 let shuttingDown = false;
@@ -65,13 +72,12 @@ async function shutdown(signal: string) {
     console.error('Error closing browser:', err);
   }
 
-  httpServer.closeIdleConnections?.();
-  httpServer.close(() => {
+  controlServer.closeIdleConnections?.();
+  controlServer.close(() => {
     clearTimeout(forceExit);
     process.exit(0);
   });
-  // Safety: drop keep-alive sockets so close() can complete promptly.
-  setTimeout(() => httpServer.closeAllConnections?.(), 1_000).unref();
+  setTimeout(() => controlServer.closeAllConnections?.(), 1_000).unref();
 }
 
 process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
@@ -81,4 +87,4 @@ process.on('unhandledRejection', (reason) => {
   console.error('Unhandled promise rejection:', reason);
 });
 
-export { cfg, app };
+export { cfg, controlServer, browserManager };

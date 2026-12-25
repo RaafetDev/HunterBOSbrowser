@@ -1,24 +1,24 @@
 {
   "name": "hunterbosbrowser",
-  "version": "1.1.0",
-  "description": "HunterBOSbrowser — Self-hosted headless browser MCP server with integrated automatic CAPTCHA solving (12 types: reCAPTCHA v2/v3, hCaptcha, Cloudflare Turnstile)",
+  "version": "2.0.0",
+  "description": "HunterBOSbrowser — Daytona MCP edition: private-sandbox headless browser worker controlled via Daytona MCP sandbox_exec (no public MCP server)",
   "type": "module",
   "main": "dist/index.js",
+  "bin": {
+    "hb": "dist/cli.js"
+  },
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
+    "cli": "node dist/cli.js",
     "dev": "tsx watch src/index.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "cors": "^2.8.5",
     "dotenv": "^16.4.7",
-    "express": "^4.21.2",
-    "playwright": "^1.49.0"
+    "playwright": "1.66.1"
   },
   "devDependencies": {
-    "@types/cors": "^2.8.17",
-    "@types/express": "^4.17.21",
     "@types/node": "^22.10.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0"

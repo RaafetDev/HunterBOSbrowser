@@ -9,6 +9,7 @@ playwright-report
 .env
 .env.*
 !.env.example
+.hunterbos
 
 # Version control and editor files
 .git
